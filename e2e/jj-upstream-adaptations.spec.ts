@@ -197,6 +197,21 @@ test("changes jj annotate name format through its gutter menu", async ({ workben
   expect(await ipcCalls(page, "vcs_blame")).toEqual(gitBlameBefore);
   expect(await ipcCalls(page, "vcs_log")).toEqual(gitLogBefore);
   await page.screenshot({ path: testInfo.outputPath("jj-annotate-initials.png"), animations: "disabled" });
+  await gutter.locator("[data-commit]:visible").first().click({ button: "right" });
+  await page.getByText("Options", { exact: true }).hover();
+  await page.getByText("Colors", { exact: true }).hover();
+  await page.getByText("Hide", { exact: true }).click();
+  await expect
+    .poll(() =>
+      gutter
+        .locator("[data-commit]")
+        .first()
+        .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--blame-bg")),
+    )
+    .toBe("");
+  await page.screenshot({ path: testInfo.outputPath("jj-annotate-colors-hidden.png"), animations: "disabled" });
+  expect(await ipcCalls(page, "vcs_blame")).toEqual(gitBlameBefore);
+  expect(await ipcCalls(page, "vcs_log")).toEqual(gitLogBefore);
 });
 
 test("compares a jj PNG from Working-copy changes without Git revision reads", async ({

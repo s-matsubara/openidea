@@ -4482,6 +4482,7 @@ dependencies = [
  "ide-workspace",
  "ignore",
  "jsonschema",
+ "notify",
  "parking_lot 0.13.0",
  "quick-xml 0.42.0",
  "regex-lite",
@@ -4667,6 +4668,7 @@ dependencies = [
  "ide-jsonrpc",
  "ide-jvm-inspect",
  "ide-language",
+ "ide-sdk",
  "ide-text",
  "ide-vfs",
  "ignore",
@@ -4965,6 +4967,7 @@ dependencies = [
 name = "ide-tools"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "flate2",
  "hex",
  "http",
