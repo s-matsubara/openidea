@@ -4991,6 +4991,29 @@ async fn features_limit_what_a_server_is_used_for() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_server_starts_again_when_a_file_it_serves_opens() {
+    let h = harness(&[("mock", incremental_caps())]);
+    let (_, a) = h.open("a.mk", "x");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    let s = h.launcher.state("mock");
+    let id = h.mgr.servers()[0].id;
+    tokio::time::timeout(Duration::from_secs(5), h.mgr.stop(id)).await.unwrap().unwrap();
+    assert_eq!(s.requested("shutdown").len(), 1);
+    assert_eq!(s.notified("exit").len(), 1);
+    assert_eq!(h.statuses("mock").last(), Some(&ServerStatus::Stopped));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.launches.load(Ordering::SeqCst), 1, "stays down until needed");
+
+    let (_, b) = h.open("b.mk", "y");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    assert_eq!(s.launches.load(Ordering::SeqCst), 2);
+    let opened: Vec<Value> =
+        s.notified("textDocument/didOpen").iter().map(|p| p["textDocument"]["uri"].clone()).collect();
+    assert!(opened.contains(&json!(uri_of(&a))) && opened.contains(&json!(uri_of(&b))), "{opened:?}");
+    h.mgr.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn shutdown_all_stops_gracefully() {
     let h = harness(&[("mock", incremental_caps())]);
     h.open("a.mk", "x");
@@ -8776,4 +8799,28 @@ async fn hierarchy_refactorings_use_phoxites_requests_when_the_server_advertises
     let e = failed.unwrap_err();
     assert_eq!(e.kind, ide_core::error::ErrorKind::Protocol);
     assert_eq!(e.message, "any-name: index out of bounds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switch_source_header_asks_clangd_and_only_clangd() {
+    let h = harness_for("objective-c", "m", &[("clangd", incremental_caps())], &[]);
+    let (doc, path) = h.open("Foo.m", "#import \"Foo.h\"\n");
+    h.wait_status("clangd", ServerStatus::Ready).await;
+    let s = h.launcher.state("clangd");
+    let header = h.root.join("Foo.h");
+    s.respond("textDocument/switchSourceHeader", json!(uri_of(&header)));
+    assert_eq!(h.mgr.switch_source_header(doc, CancellationToken::new()).await.unwrap(), Some(header));
+    assert_eq!(s.requested("textDocument/switchSourceHeader"), vec![json!({ "uri": uri_of(&path) })]);
+    // clangd found nothing: the editor falls back to a file of the same name.
+    s.respond("textDocument/switchSourceHeader", Value::Null);
+    assert_eq!(h.mgr.switch_source_header(doc, CancellationToken::new()).await.unwrap(), None);
+    h.mgr.shutdown_all().await;
+
+    // Another server is never sent clangd's extension.
+    let h = harness_for("objective-c", "m", &[("mock", incremental_caps())], &[]);
+    let (doc, _) = h.open("Foo.m", "");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    assert_eq!(h.mgr.switch_source_header(doc, CancellationToken::new()).await.unwrap(), None);
+    assert!(h.launcher.state("mock").requested("textDocument/switchSourceHeader").is_empty());
+    h.mgr.shutdown_all().await;
 }

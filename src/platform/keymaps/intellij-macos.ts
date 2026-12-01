@@ -58,6 +58,7 @@ export const intellijMacos: Record<string, string[]> = {
   "navigate.gotoTest": ["Meta+Shift+T"],
   "navigate.superMethod": ["Meta+U"],
   "navigate.relatedSymbol": ["Ctrl+Meta+Up"],
+  "navigate.headerSource": ["F10"],
   "navigate.nextMethod": ["Ctrl+Shift+Down"],
   "navigate.previousMethod": ["Ctrl+Shift+Up"],
   "navigate.nextOccurrence": ["Meta+Alt+Down"],
@@ -229,6 +230,7 @@ export const intellijMacos: Record<string, string[]> = {
   "refactor.pushMembersDown": [],
 
   // File / editor tabs
+  "file.saveAs": ["Meta+Shift+S"],
   "file.save": ["Meta+S"],
   "file.settings": ["Meta+,"],
   "file.projectStructure": ["Meta+;"],
@@ -273,6 +275,7 @@ export const intellijMacos: Record<string, string[]> = {
   "project.paste": ["Meta+V"],
   "project.copyAbsolutePath": ["Meta+Shift+C"],
   "project.open": ["F4", "Meta+Down"],
+  "project.quickPreview": ["Space"],
   "project.openInRightSplit": ["Shift+Enter"],
   "project.findUsages": ["Alt+F7"],
   "project.reformatCode": ["Meta+Alt+L"],
@@ -319,6 +322,10 @@ export const intellijMacos: Record<string, string[]> = {
   "editor.toggleIndentGuides": [],
   "editor.toggleStickyLines": [],
   "editor.toggleWhitespaces": [],
+  "editor.toggleLocalLineNumbers": [],
+  "editor.toggleLocalWhitespaces": [],
+  "editor.toggleLocalGutterIcons": [],
+  "editor.toggleLocalIndentGuides": [],
 
   // Build
   "build.buildProject": ["Meta+F9"],
@@ -398,6 +405,7 @@ export const intellijMacos: Record<string, string[]> = {
   "vcs.unshelveSilently": ["Meta+Alt+U"],
   "vcs.changelist.edit": ["F2", "Shift+F6"],
   "vcs.log.copyRevision": ["Meta+Alt+Shift+C"],
+  "vcs.log.maximizeCommitMessage": [],
   "vcs.log.copyCommitSubject": [],
   "vcs.log.goToRef": ["Meta+F"],
   "vcs.log.editMessage": ["F2", "Shift+F6"],
@@ -479,6 +487,10 @@ export const intellijMacos: Record<string, string[]> = {
   "db.editCell": [],
   "db.showToolWindow": [],
   "agents.newTask": ["Meta+Shift+I"],
+  // Git Log / File History, outside popups.
+  "vcs.log.focusTextFilter": ["Ctrl+L"],
+  "vcs.jjLog.focusTextFilter": ["Ctrl+L"],
+  "vcs.jjLog.refresh": ["Meta+R"],
   "agents.focusInput": ["Meta+L"],
   "agents.cycleEffort": ["Alt+T"],
   "agents.showToolWindow": [],
@@ -495,6 +507,8 @@ export const intellijMacos: Record<string, string[]> = {
   "github.refresh": ["Meta+R"],
   "github.pullRequest.refresh": ["Meta+R"],
   "github.pullRequest.timeline.refresh": ["Meta+R"],
+  // Git Log / File History (IDEA's Vcs.Log.Refresh takes Refresh's shortcut).
+  "vcs.log.refresh": ["Meta+R"],
   "github.pullRequest.toggleViewed": ["Meta+Shift+S"],
   "db.properties": ["Shift+Enter"],
   "db.refresh": ["Meta+R"],
@@ -523,6 +537,7 @@ export const intellijMacos: Record<string, string[]> = {
   "db.collapseAll": [],
   // Terminal (keyWhen: terminalFocus); after VCS Update / Go to Test so it wins there.
   "terminal.new": ["Meta+T"],
+  "terminal.runHighlightedCommand": ["Meta+Enter"],
   // Last: later bindings win, so ⌘N is Generate in editors with Generate actions (keyWhen)
   // and New elsewhere (the project view, other editors: the New popup for the file).
   "code.generate": ["Meta+N"],

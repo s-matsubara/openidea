@@ -85,21 +85,7 @@ import { wheelZoomStep } from "@/platform/wheelZoom";
 import { iconNode } from "@/ui/iconNode";
 import { isMarkdownPath } from "../fileKinds";
 import { attachPanZoom } from "../panZoom";
-
-/** Loaded local images by absolute path (data URLs), shared by all previews. */
-const imageCache = new Map<string, Promise<string>>();
-const IMAGE_CACHE_LIMIT = 64;
-
-function imageUrl(path: string): Promise<string> {
-  let p = imageCache.get(path);
-  if (!p) {
-    p = call(commands.fsReadImage(path));
-    p.catch(() => imageCache.delete(path));
-    if (imageCache.size >= IMAGE_CACHE_LIMIT) imageCache.delete(imageCache.keys().next().value!);
-    imageCache.set(path, p);
-  }
-  return p;
-}
+import { imageUrl } from "../previewImages";
 
 /**
  * Line of the heading `anchor` in the Markdown file `path`, from an open editor's text (unsaved
@@ -881,17 +867,24 @@ function MarkdownPreview({ path, tabId, sync }: { path: string; tabId: string; s
       const max = root.scrollHeight - root.clientHeight;
       if (max <= root.clientHeight || (e.deltaY > 0 ? root.scrollTop >= max : root.scrollTop <= 0)) return;
       for (let el = e.target instanceof Element ? e.target : null; el && el !== root; el = el.parentElement) {
-        if (el.scrollHeight <= el.clientHeight && (!e.deltaX || el.scrollWidth <= el.clientWidth)) continue;
+        // A code block's last line can overflow it by a pixel; that doesn't make it a vertical scroller.
+        const vertical =
+          el.scrollHeight - el.clientHeight > 1 &&
+          (e.deltaY > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0);
+        if (!vertical && (!e.deltaX || el.scrollWidth <= el.clientWidth)) continue;
         const style = getComputedStyle(el);
         if (
-          (el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(style.overflowY)) ||
+          (vertical && /^(auto|scroll)$/.test(style.overflowY)) ||
           (e.deltaX && el.scrollWidth > el.clientWidth && /^(auto|scroll)$/.test(style.overflowX))
         )
           return;
       }
       // WebKit decides on the first wheel event whether it can scroll ahead of paint for the entire gesture.
       e.preventDefault();
-      root.scrollBy(e.deltaX, e.deltaY);
+      // Set the offsets rather than scrollBy: WebKit's compositor can fall behind a run of
+      // scrollBy calls and show a stale offset whose content was never painted.
+      root.scrollLeft += e.deltaX;
+      root.scrollTop += e.deltaY;
     };
     root.addEventListener("wheel", onPreviewWheel, { passive: false });
     root.addEventListener("wheel", onWheel, { capture: true, passive: false });

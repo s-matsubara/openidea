@@ -57,6 +57,8 @@ pub struct Project {
     pub(crate) java_launches: crate::ops::java::cache::Sessions,
     /// Reasons this window was already told why Kotlin is debugged with kotlin-debug-adapter.
     pub(crate) kotlin_debug_notices: Mutex<HashSet<&'static str>>,
+    /// Files each Xcode configuration's last `xcodebuild` reported problems in, by configuration id.
+    pub(crate) xcodebuild_problems: Arc<Mutex<HashMap<String, Vec<PathBuf>>>>,
     /// The completion only some plugins asked to complete again ([`crate::ops::lsp::lsp_completion`]).
     pub(crate) completion_session: Mutex<Option<crate::ops::lsp::CompletionSession>>,
     /// Database tool window: data sources and their connections.
@@ -141,6 +143,8 @@ impl Host {
             self.environment.direnv_opened(&root, &sink);
         }
         let settings = SettingsStore::load(&self.config_dir, Some(&root));
+        // Builds may have changed while no watcher was looking.
+        ide_build::gradle::forget_build_dirs(&root);
         let detected_roots = Arc::new(RwLock::new(ide_workspace::roots::detect(&root)));
         let member_excludes: MemberExcludes = Arc::new(RwLock::new(member_excludes(&settings, &root)));
         let excludes = exclude_globs(&root, &settings.effective(), &detected_roots.read(), &member_excludes.read());
@@ -212,11 +216,14 @@ impl Host {
                 let root = member.as_ref().unwrap_or(window_root);
                 ide_sdk::apply::server_launch_overrides(cfg, &effective);
                 ide_sdk::apply::configure_server(cfg, root, server_root, &effective);
+                ide_sdk::json_schemas::configure(cfg, root, &effective.json_schemas);
                 crate::ts_code_style::configure(cfg, server_root, &effective);
                 ide_sdk::apply::configure_vue_module_resolution(cfg, &data_dir);
                 ide_sdk::apply::configure_path_aliases(cfg, server_root, &data_dir);
                 let css_modules = ide_tools::managed_npm_plugin(&data_dir, "css-modules-kit");
                 ide_sdk::apply::configure_css_modules(cfg, server_root, css_modules.as_deref());
+                let styled = ide_tools::managed_npm_plugin(&data_dir, "typescript-styled-plugin");
+                ide_sdk::apply::configure_styled(cfg, server_root, styled.as_deref());
                 // After the global plugins: they keep the IDE's copies.
                 ide_sdk::apply::configure_tsconfig_plugins(cfg, server_root, &data_dir);
                 let container_python = effective.languages.python.run_target().is_some();
@@ -414,12 +421,15 @@ impl Host {
         documents.add_observer(phpstan.clone());
         let tsc_watch = crate::tsc_watch::TscWatch::new(root.clone(), settings.clone(), sink.clone(), trusted.clone());
         documents.add_observer(tsc_watch.clone());
-        let repos = Arc::new(RwLock::new(Repos::enclosing_roots(&repository_roots(
-            &settings.effective(),
-            &root,
-            &build_cache,
-            trusted.load(Ordering::Acquire),
-        ))?));
+        let repos = Arc::new(RwLock::new(
+            Repos::enclosing_roots(&repository_roots(
+                &settings.effective(),
+                &root,
+                &build_cache,
+                trusted.load(Ordering::Acquire),
+            ))?
+            .with_git_enabled(settings.effective().vcs.git.enabled, &root),
+        ));
         for repo in repos.read().all() {
             repo.set_execution_allowed(trusted.load(Ordering::Acquire));
         }
@@ -509,6 +519,7 @@ impl Host {
                     // Build files / conventional folders changed: re-detect roots.
                     let touched = changed.iter().chain(&batch.removed).filter_map(|p| p.strip_prefix(&root).ok());
                     if touched.into_iter().any(ide_workspace::roots::affects_roots) {
+                        ide_build::gradle::forget_build_dirs(&root);
                         let fresh = ide_workspace::roots::detect(&root);
                         if *detected_roots.read() != fresh {
                             // Detected excluded folders (`target`, `build`) leave the index too.
@@ -709,6 +720,7 @@ impl Host {
             cache_dir: self.local_data_dir.join("cache").join(&project_key),
             java_launches: Default::default(),
             kotlin_debug_notices: Mutex::default(),
+            xcodebuild_problems: Arc::default(),
             completion_session: Mutex::default(),
             db,
             http_history,
@@ -766,6 +778,8 @@ impl Host {
         {
             let weak = Arc::downgrade(&project);
             project.agents.set_git_executable_hook(Arc::new(move || weak.upgrade()?.git_executable()));
+            let weak = Arc::downgrade(&project);
+            project.agents.set_git_enabled_hook(Arc::new(move || weak.upgrade().is_some_and(|p| p.git_enabled())));
         }
         self.insert_project(window, project.clone());
         for (key, text, dirty) in &carried {
@@ -842,6 +856,13 @@ impl Host {
             let settings = settings.clone();
             agents.set_new_task_approvals_hook(Arc::new(move || settings.effective().agents.new_task_approvals));
         }
+        {
+            let settings = settings.clone();
+            agents.set_recovery_settings_hook(Arc::new(move || {
+                let effective = settings.effective();
+                (effective.agents.network_retry_window, effective.agents.resume_interrupted)
+            }));
+        }
         let approvals = self.mcp_approvals.clone();
         let secrets = self.agent_secrets.clone();
         let root = root.to_path_buf();
@@ -864,6 +885,19 @@ impl Host {
                 workspace_trusted,
                 workspace_roots: crate::ops::agent::workspace_skill_roots(&skill_root),
                 plugin_dirs,
+            }
+        }));
+        let mem_settings = settings.clone();
+        let mem_root = root.clone();
+        let mem_trust = self.trust.clone();
+        agents.set_memory_policy_hook(Box::new(move || {
+            let layer = |scope| mem_settings.layer(scope).agents.memory.clone();
+            let workspace_trusted = mem_trust.window_trusted(&mem_root).unwrap_or(false);
+            ide_agent::memory::MemoryPolicy {
+                user: layer(ide_workspace::settings::SettingsScope::Global),
+                workspace: layer(ide_workspace::settings::SettingsScope::Project),
+                workspace_trusted,
+                workspace_roots: crate::ops::agent::workspace_skill_roots(&mem_root),
             }
         }));
         agents.set_mcp_servers_hook(Box::new(move || {
@@ -981,6 +1015,7 @@ impl Host {
             cache_dir: self.local_data_dir.join("cache").join(&project_key),
             java_launches: Default::default(),
             kotlin_debug_notices: Mutex::default(),
+            xcodebuild_problems: Arc::default(),
             completion_session: Mutex::default(),
             db,
             http_history,
@@ -1138,7 +1173,7 @@ fn detect_repositories(
         })
     };
     let roots = repository_roots(settings, root, build_cache, trusted);
-    Repos::discover_roots(&roots, &skip)
+    Ok(Repos::discover_roots(&roots, &skip)?.with_git_enabled(settings.vcs.git.enabled, root))
 }
 
 /// A scan started before detach must not overwrite a newer content-root scan.
@@ -1158,7 +1193,9 @@ fn apply_repository_scan(
     }
     let mappings = &settings.effective().vcs.mappings;
     let resolve = |list: &[String]| -> Vec<PathBuf> { list.iter().map(|p| VcsMappings::resolve(root, p)).collect() };
-    let found = found.mapped(&resolve(&mappings.excluded), &resolve(&mappings.added), root);
+    let found = found
+        .mapped(&resolve(&mappings.excluded), &resolve(&mappings.added), root)
+        .with_git_enabled(settings.effective().vcs.git.enabled, root);
     if found.roots() != current.roots() {
         *current = found;
         drop(current);
@@ -1173,7 +1210,7 @@ impl Project {
         let found = detect_repositories(&self.root, &settings, &self.build_cache_dir(), self.is_trusted())?;
         let added: Vec<PathBuf> =
             settings.vcs.mappings.added.iter().map(|p| VcsMappings::resolve(&self.root, p)).collect();
-        Ok(found.mapped(&[], &added, &self.root))
+        Ok(found.mapped(&[], &added, &self.root).with_git_enabled(settings.vcs.git.enabled, &self.root))
     }
 
     pub fn refresh_repositories(&self) {
@@ -1188,6 +1225,11 @@ impl Project {
         );
     }
 
+    /// Settings › Version Control › Git › Enable Git integration (effective value).
+    pub fn git_enabled(&self) -> bool {
+        self.settings.read_effective(|s| s.vcs.git.enabled)
+    }
+
     /// Settings › Version Control › Git › Path to Git executable, this project's value (its own
     /// layer over the global one); `None` when it is empty or the project is not trusted.
     /// Every git started for the project runs it: the project's repositories carry it, and work
@@ -1200,7 +1242,7 @@ impl Project {
 
     /// The project's git repositories.
     pub fn repos(&self) -> Repos {
-        let repos = self.repos.read().clone();
+        let repos = self.repos.read().clone().with_git_enabled(self.git_enabled(), &self.root);
         let trusted = self.is_trusted();
         let git = self.git_executable();
         for repo in repos.all() {
@@ -2861,7 +2903,7 @@ mod repository_scan_tests {
             .unwrap();
         let current = RwLock::new(Repos::default());
         let sink: SharedSink = Arc::new(ide_core::NullSink);
-        scan_repositories(&container, &current, &settings, &sink, &base, true);
+        scan_repositories(&container, &current, None, &settings, &sink, &base, true);
         let repos = current.read();
         assert_eq!(repos.roots(), vec![added.clone()]);
         assert_eq!(repos.at_root(&added).unwrap().kind(), ide_vcs::VcsKind::Jj);

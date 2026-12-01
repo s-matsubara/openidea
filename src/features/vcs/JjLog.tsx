@@ -2,9 +2,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileLineStats, FileStatus, JjHistoryCommit, JjHistoryPage } from "@/bindings";
 import { editorService, useGitLogChecks } from "@/workbench/contributions";
+import { executeAction, registerActions } from "@/platform/actions";
+import { openDialog } from "./dialogs";
 import { setContext } from "@/platform/context";
 import { call, commands } from "@/platform/ipc";
 import {
+  Dialog,
   EmptyState,
   Icon,
   IconButton,
@@ -85,6 +88,7 @@ function History({
   }, [query]);
   const pending = useRef(false);
   const list = useRef<HTMLDivElement>(null);
+  const filter = useRef<HTMLInputElement>(null);
   const readFirst = useCallback(
     (request: number) => {
       void call(commands.vcsJjHistory(root, null))
@@ -166,8 +170,63 @@ function History({
     return straightenLaneChanges(compactLanes(computeGraph(commits).rows));
   }, [visible]);
   const commit = visible.find((c) => c.id === visibleSelected);
+  useEffect(() =>
+    registerActions([
+      {
+        id: "vcs.jjLog.focusTextFilter",
+        title: "Focus Text Filter",
+        category: "Jujutsu",
+        when: "vcsJjHistory",
+        keyWhen: "vcsJjLogFocus && !popupOpen",
+        run: () =>
+          (document.activeElement === filter.current ? list.current : filter.current)?.focus({ preventScroll: true }),
+      },
+      {
+        id: "vcs.jjLog.refresh",
+        title: "Refresh Jujutsu history",
+        category: "Jujutsu",
+        when: "vcsJjHistory",
+        keyWhen: "vcsJjLogFocus && !popupOpen",
+        run: () => {
+          if (unavailable) void refreshNow();
+          else reload();
+        },
+      },
+      {
+        id: "vcs.jjLog.maximizeCommitMessage",
+        title: "Maximize Commit Message",
+        category: "Jujutsu",
+        when: "vcsJjHistory",
+        enabled: () => !!commit,
+        run: () => {
+          if (commit)
+            openDialog((close) => (
+              <Dialog
+                open
+                title={tx("Commit Message")}
+                onClose={close}
+                width={960}
+                maxHeight={720}
+                resizable="both"
+                buttons={[{ label: "Close", role: "cancel" }]}
+              >
+                <HistoryDetails commit={commit} />
+              </Dialog>
+            ));
+        },
+      },
+    ]),
+  );
+  useEffect(() => () => setContext("vcsJjLogFocus", false), []);
+
   return (
-    <div className={jjStyles.root}>
+    <div
+      className={jjStyles.root}
+      onFocusCapture={() => setContext("vcsJjLogFocus", true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setContext("vcsJjLogFocus", false);
+      }}
+    >
       {(error || unavailable) && (
         <div className={styles.message} role="alert">
           {error ?? unavailable}
@@ -178,6 +237,7 @@ function History({
           <div className={jjStyles.root}>
             <div className={styles.filters} role="toolbar" aria-label={tx("Log filters")}>
               <SearchField
+                ref={filter}
                 className={styles.textFilter}
                 value={query}
                 onChange={(value) => {
@@ -207,7 +267,7 @@ function History({
                 icon="refresh"
                 title="Refresh Jujutsu history"
                 size="small"
-                onClick={unavailable ? () => void refreshNow() : reload}
+                onClick={() => void executeAction("vcs.jjLog.refresh")}
               />
             </div>
 
@@ -299,6 +359,12 @@ function History({
               </SplitPanel>
               <SplitHandle />
               <SplitPanel id="message" minSize="60px">
+                <IconButton
+                  icon="maximize"
+                  title="Maximize Commit Message"
+                  size="small"
+                  onClick={() => void executeAction("vcs.jjLog.maximizeCommitMessage")}
+                />
                 <HistoryDetails commit={commit} />
               </SplitPanel>
             </SplitGroup>

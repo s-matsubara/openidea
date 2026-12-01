@@ -1,7 +1,38 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -9707,7 +9707,9 @@
+@@ -6593,6 +6593,14 @@
+             }
+             gaps.push(gap);
+         };
++        let head = this.scrollTarget ? this.scrollTarget.range.head : -1, targetX = null;
++        if (head >= 0 && !wrapping) {
++            // Unwrapped lines all centre on the target's x, taken from the target's own line (long or not). The
++            // target's fraction of another line is 1 above it and negative below it, so every long line above
++            // the caret was drawn from its end, then back after the scroll.
++            let line = this.state.doc.lineAt(head), structure = lineStructure(line.from, line.to, this.stateDeco);
++            targetX = (structure.total ? findFraction(structure, head) * structure.total : 0) * this.heightOracle.charWidth;
++        }
+         let checkLine = (line) => {
+             if (line.length < doubleMargin || line.type != exports.BlockType.Text)
+                 return;
+@@ -6629,11 +6637,10 @@
+                     }
+                 let pxLeft = this.pixelViewport.left + horizOffset, pxRight = this.pixelViewport.right + horizOffset;
+                 let left, right;
+-                if (target != null) {
+-                    let targetFrac = findFraction(structure, target);
+-                    let spaceFrac = ((pxRight - pxLeft) / 2 + marginWidth) / totalWidth;
+-                    left = targetFrac - spaceFrac;
+-                    right = targetFrac + spaceFrac;
++                if (targetX != null) {
++                    let space = (pxRight - pxLeft) / 2 + marginWidth;
++                    left = (targetX - space) / totalWidth;
++                    right = (targetX + space) / totalWidth;
+                 }
+                 else {
+                     left = (pxLeft - marginWidth) / totalWidth;
+@@ -9707,7 +9714,9 @@
          "& :focus": {
              caretColor: "initial !important",
              ...drawMainRange ? {
@@ -15,7 +46,38 @@ diff --git a/dist/index.cjs b/dist/index.cjs
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -9702,7 +9702,9 @@
+@@ -6588,6 +6588,14 @@
+             }
+             gaps.push(gap);
+         };
++        let head = this.scrollTarget ? this.scrollTarget.range.head : -1, targetX = null;
++        if (head >= 0 && !wrapping) {
++            // Unwrapped lines all centre on the target's x, taken from the target's own line (long or not). The
++            // target's fraction of another line is 1 above it and negative below it, so every long line above
++            // the caret was drawn from its end, then back after the scroll.
++            let line = this.state.doc.lineAt(head), structure = lineStructure(line.from, line.to, this.stateDeco);
++            targetX = (structure.total ? findFraction(structure, head) * structure.total : 0) * this.heightOracle.charWidth;
++        }
+         let checkLine = (line) => {
+             if (line.length < doubleMargin || line.type != BlockType.Text)
+                 return;
+@@ -6624,11 +6632,10 @@
+                     }
+                 let pxLeft = this.pixelViewport.left + horizOffset, pxRight = this.pixelViewport.right + horizOffset;
+                 let left, right;
+-                if (target != null) {
+-                    let targetFrac = findFraction(structure, target);
+-                    let spaceFrac = ((pxRight - pxLeft) / 2 + marginWidth) / totalWidth;
+-                    left = targetFrac - spaceFrac;
+-                    right = targetFrac + spaceFrac;
++                if (targetX != null) {
++                    let space = (pxRight - pxLeft) / 2 + marginWidth;
++                    left = (targetX - space) / totalWidth;
++                    right = (targetX + space) / totalWidth;
+                 }
+                 else {
+                     left = (pxLeft - marginWidth) / totalWidth;
+@@ -9702,7 +9709,9 @@
          "& :focus": {
              caretColor: "initial !important",
              ...drawMainRange ? {

@@ -2,8 +2,9 @@ import { useGitLogChecks } from "@/workbench/contributions";
 import { beforeEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { FileStatus, JjHistoryCommit, JjHistoryPage, VcsRoot } from "@/bindings";
+import { VcsDialogHost } from "../dialogs";
 import { ContextMenuHost } from "@/ui";
-import { getAction, isActionEnabled } from "@/platform/actions";
+import { executeAction, getAction, isActionEnabled } from "@/platform/actions";
 import { setContext } from "@/platform/context";
 import { registerHistoryActions } from "../historyActions";
 import { registerVcsActions } from "../actions";
@@ -378,12 +379,15 @@ it("discards stale changed lists and file-open responses on commit/root/project/
   for (const transition of ["commit", "root", "project", "refresh", "availability"]) {
     const pending = deferred();
     historyDiff.mockReturnValueOnce(pending.promise);
+    // Each transition must settle before testing the next stale response.
+    // eslint-disable-next-line no-await-in-loop
     fireEvent.doubleClick(await screen.findByText("current"));
     if (transition === "commit") fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowUp" });
     else if (transition === "root") act(() => useVcs.setState({ repo: "/two" }));
     else if (transition === "project") act(() => useVcs.setState({ root: "/other-project" }));
     else if (transition === "availability") act(() => useVcs.setState({ jjRoots: [root("/two", "CLI unavailable")] }));
     else fireEvent.click(screen.getByRole("button", { name: "Refresh Jujutsu history" }));
+    // eslint-disable-next-line no-await-in-loop
     await act(async () => pending.resolve({ status: "ok", data: pair }));
     expect(openInput).not.toHaveBeenCalled();
   }
@@ -524,5 +528,33 @@ it("opens a jj history file's live source on F4 without requesting a Git or jj d
   fireEvent.keyDown(screen.getByRole("tree"), { key: "F4" });
   expect(openFile).not.toHaveBeenCalled();
   expect(historyDiff).not.toHaveBeenCalled();
+  expect(gitLog).not.toHaveBeenCalled();
+});
+
+it("focuses and refreshes jj history and expands its message without Git requests", async () => {
+  history.mockResolvedValue(ok([commit("first")]));
+  render(
+    <>
+      <JjToolWindow />
+      <VcsDialogHost />
+    </>,
+  );
+  await screen.findByRole("button", { name: "Copy Change ID" });
+  await act(async () => {
+    await executeAction("vcs.jjLog.focusTextFilter");
+  });
+  expect(screen.getByRole("textbox", { name: "Filter by message" })).toHaveFocus();
+  await act(async () => {
+    await executeAction("vcs.jjLog.focusTextFilter");
+  });
+  expect(screen.getByRole("listbox", { name: "Jujutsu history" })).toHaveFocus();
+  const before = history.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Jujutsu history" }));
+  await waitFor(() => expect(history.mock.calls.length).toBeGreaterThan(before));
+  fireEvent.click(screen.getByRole("button", { name: "Maximize Commit Message" }));
+  const dialog = await screen.findByRole("dialog", { name: "Commit Message" });
+  expect(within(dialog).getByText(/日本語 full body/)).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Copy Change ID" })).toHaveTextContent("stable-c");
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Close$/ }));
   expect(gitLog).not.toHaveBeenCalled();
 });

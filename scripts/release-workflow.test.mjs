@@ -242,3 +242,26 @@ test("macOS notarization can retry a saved build and uploads only after acceptan
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("server signatures belong to this run and gate publication", async () => {
+  const { parse } = await import("yaml");
+  const jobs = parse(workflow).jobs;
+  const job = jobs["server-signatures"];
+  assert.deepEqual(job.needs, ["create-release", "server"]);
+  assert.deepEqual(job.steps[0], jobs.build.steps[0]);
+  assert.ok(jobs.publish.needs.includes("server-signatures"));
+  const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(checkout.with.ref, "${{ needs.create-release.outputs.commit_sha }}");
+  const sign = job.steps.find((step) => step.name === "Sign server archives");
+  assert.match(sign.run, /for os in macos linux/);
+  assert.match(sign.run, /for arch in aarch64 x86_64/);
+  assert.match(sign.run, /sha256sum --check/);
+  assert.match(sign.run, /test -s "\$asset.sig"/);
+  assert.match(sign.env.TAURI_SIGNING_PRIVATE_KEY, /secrets.TAURI_SIGNING_PRIVATE_KEY/);
+  for (const candidate of Object.values(jobs)) {
+    assert.ok(!candidate.env?.TAURI_SIGNING_PRIVATE_KEY);
+    for (const step of candidate.steps ?? []) {
+      if (step.env?.TAURI_SIGNING_PRIVATE_KEY) assert.doesNotMatch(step.run ?? "", /GITHUB_ENV/);
+    }
+  }
+});

@@ -74,7 +74,7 @@ async function stubJj(page: Page) {
           : [];
       const vcs = "/src/features/vcs/store.ts";
       const { useVcs, discoverRoots } = await import(/* @vite-ignore */ vcs);
-      useVcs.setState({ available: false });
+      useVcs.setState({ available: false, root });
       await discoverRoots();
     },
     { root: ROOT, commit: COMMIT, readme: README, deleted: DELETED },
@@ -271,4 +271,66 @@ test("compares a jj PNG from Working-copy changes without Git revision reads", a
   expect(await ipcCalls(page, "vcs_image_at")).toEqual(gitBefore);
   expect(await ipcCalls(page, "vcs_diff_entries")).toEqual(entriesBefore);
   await page.screenshot({ path: testInfo.outputPath("jj-image-after.png"), animations: "disabled" });
+});
+
+test("keeps jj history with Git disabled and uses its filter, refresh and expanded message", async ({
+  workbench: page,
+}, testInfo) => {
+  await stubJj(page);
+  await page.evaluate(
+    async ({ root, commit }) => {
+      window.__ipc.handlers.vcs_jj_history = () => ({
+        commits: [
+          {
+            id: commit,
+            changeId: "stable-change",
+            description: "JJ message\n\nFull jj message body",
+            parents: [],
+            localBookmarks: [],
+            remoteBookmarks: [],
+            tags: [],
+            author: "Writer",
+            email: "writer@example.com",
+            timeMs: "1700000000000",
+            workingCopy: true,
+          },
+        ],
+        next: null,
+      });
+      window.__ipc.handlers.vcs_jj_history_files = () => [];
+      const projectModule = "/src/platform/project.ts";
+      const { useProject, startupLaunchHandled } = await import(/* @vite-ignore */ projectModule);
+      await startupLaunchHandled();
+      const settings = structuredClone(useProject.getState().settings ?? {});
+      settings.vcs ??= {};
+      settings.vcs.git ??= {};
+      settings.vcs.git.enabled = false;
+      useProject.setState({
+        settings,
+        project: { ...useProject.getState().project, root, name: "acme-api", trusted: true, isGit: false, settings },
+      });
+      const vcsModule = "/src/features/vcs/store.ts";
+      const vcs = await import(/* @vite-ignore */ vcsModule);
+      vcs.useVcs.setState({ root, available: false });
+      await vcs.discoverRoots();
+      const layout = "/src/workbench/toolwindows/store.ts";
+      (await import(/* @vite-ignore */ layout)).showToolWindow("jujutsu", true);
+    },
+    { root: ROOT, commit: COMMIT },
+  );
+  const list = page.getByRole("listbox", { name: "Jujutsu history" });
+  await expect(list).toContainText("JJ message");
+  const initialGitCalls = (await ipcCalls(page, "vcs_log")).length;
+  await list.focus();
+  await page.keyboard.press("Control+l");
+  await expect(page.getByRole("textbox", { name: "Filter by message" })).toBeFocused();
+  await page.keyboard.press("Control+l");
+  await expect(list).toBeFocused();
+  const before = (await ipcCalls(page, "vcs_jj_history")).length;
+  await page.keyboard.press("Meta+r");
+  await expect.poll(async () => (await ipcCalls(page, "vcs_jj_history")).length).toBeGreaterThan(before);
+  await page.getByRole("button", { name: "Maximize Commit Message" }).click();
+  await expect(page.getByRole("dialog", { name: "Commit Message" })).toContainText("Full jj message body");
+  await page.screenshot({ path: testInfo.outputPath("jj-expanded-message-git-disabled.png"), animations: "disabled" });
+  expect((await ipcCalls(page, "vcs_log")).length).toBe(initialGitCalls);
 });

@@ -74,6 +74,7 @@ pub(crate) fn discover(path: &Path) -> IdeResult<Option<Repo>> {
     if let Some(root) = jj_root(start) {
         return Ok(Some(Repo {
             execution_allowed: std::sync::atomic::AtomicBool::new(false),
+            stale: std::sync::atomic::AtomicBool::new(false),
             kind: crate::VcsKind::Jj,
             git_executable: Default::default(),
             automatic_shelf: Default::default(),
@@ -121,6 +122,7 @@ pub(crate) fn discover(path: &Path) -> IdeResult<Option<Repo>> {
         inner: std::sync::Mutex::new(Some(cache)),
         ignored: Default::default(),
         cli_status: Default::default(),
+        stale: std::sync::atomic::AtomicBool::new(false),
         automatic_shelf: Default::default(),
         log_index: Default::default(),
         ref_decorations: Default::default(),
@@ -148,12 +150,39 @@ pub(crate) fn absolute(p: &Path) -> IdeResult<PathBuf> {
 }
 
 impl Repo {
+    pub(crate) fn stale_error(&self) -> IdeError {
+        IdeError::unavailable(format!("git repository is no longer valid: {}", self.root.display()))
+    }
+
+    /// Verifies that the worktree root and its git directory exist on disk. A missing one marks
+    /// the repository stale and is logged once; when both are back (a drive reconnected, `git
+    /// worktree repair`), the mark is cleared, so a stale repository costs two `stat`s per check.
+    pub(crate) fn check_valid(&self) -> IdeResult<()> {
+        use std::sync::atomic::Ordering;
+        if self.root.is_dir()
+            && (if self.kind() == crate::VcsKind::Jj { self.root.join(".jj").is_dir() } else { self.git_dir.is_dir() })
+        {
+            if self.stale.swap(false, Ordering::AcqRel) {
+                tracing::info!("git repository is valid again: {}", self.root.display());
+            }
+            return Ok(());
+        }
+        if !self.stale.swap(true, Ordering::AcqRel) {
+            tracing::warn!(
+                "git repository is no longer valid, skipping it until it is back: worktree {}, git dir {}",
+                self.root.display(),
+                self.git_dir.display()
+            );
+        }
+        Err(self.stale_error())
+    }
+
     /// A thread-local gitoxide handle; reopened when configuration or packed refs change.
     /// gitoxide's packed-ref snapshot only reloads for a newer mtime, which a replacement may preserve.
     pub(crate) fn gix(&self) -> IdeResult<gix::Repository> {
         self.require_git()?;
         let _scope = self.execution_scope();
-
+        self.check_valid()?;
         if !self.execution_allowed.load(std::sync::atomic::Ordering::Acquire) {
             return gix::open_opts(&self.git_dir, gix::open::Options::default().filter_config_section(|_| false))
                 .map_err(gx);
@@ -169,7 +198,13 @@ impl Repo {
                     cache.stamp = now;
                     cache.pack_stamp = pack_now;
                 }
-                Err(e) => tracing::warn!("reopening repository failed: {e}"),
+                Err(e) => {
+                    // Retried on the next change, not on every call (which flooded the log).
+                    cache.stamp = now;
+                    cache.pack_stamp = pack_now;
+                    self.check_valid()?;
+                    tracing::warn!("reopening repository failed: {e}");
+                }
             }
         }
         let mut repo = cache.repo.to_thread_local();

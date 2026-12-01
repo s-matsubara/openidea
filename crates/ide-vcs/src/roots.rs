@@ -84,6 +84,10 @@ impl Repos {
         let mut next = 0;
         while next < repos.len() {
             let parent = &repos[next];
+            if parent.kind() != crate::VcsKind::Git {
+                next += 1;
+                continue;
+            }
             let children = parent.initialized_submodules().unwrap_or_else(|error| {
                 tracing::debug!(root = %parent.root().display(), %error, "cannot list Git submodules");
                 Vec::new()
@@ -141,6 +145,16 @@ impl Repos {
         let roots: Vec<&Path> = repos.iter().map(|r| r.root()).collect();
         let primary = innermost(&roots, project_root, false).or((!repos.is_empty()).then_some(0));
         Self { repos, primary }
+    }
+
+    /// Disabling Git integration leaves independently managed jj roots available.
+    pub fn with_git_enabled(mut self, enabled: bool, project_root: &Path) -> Self {
+        if !enabled {
+            self.repos.retain(|r| r.kind() == crate::VcsKind::Jj);
+            let roots: Vec<&Path> = self.repos.iter().map(|r| r.root()).collect();
+            self.primary = innermost(&roots, project_root, false).or((!self.repos.is_empty()).then_some(0));
+        }
+        self
     }
 
     /// Worktree roots, sorted.
@@ -294,7 +308,7 @@ impl Repos {
         let mut first_error = None;
         let mut read = 0;
         for (repo, mine) in groups {
-            if repo.kind() == crate::VcsKind::Jj {
+            if repo.kind() == crate::VcsKind::Jj || repo.check_valid().is_err() {
                 continue;
             }
             let nested: Vec<&Path> = self
@@ -358,6 +372,54 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let ok = Command::new("git").args(["init", "-q"]).current_dir(dir).status().is_ok_and(|s| s.success());
         assert!(ok, "git init in {}", dir.display());
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn jj_rejects_git_lfs_and_submodule_operations_before_execution() {
+        let temp = tempfile::tempdir().unwrap();
+        git_init(temp.path());
+        std::fs::create_dir_all(temp.path().join(".jj")).unwrap();
+        std::fs::write(temp.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        let repo = Repo::discover(temp.path()).unwrap().unwrap();
+        repo.set_execution_allowed(true);
+        let cancel = ide_core::CancellationToken::new();
+        assert!(!repo.uses_lfs());
+        let errors = [
+            repo.lfs_status(&cancel).unwrap_err(),
+            repo.pull_lfs(&cancel, &|_| {}).unwrap_err(),
+            repo.init_submodules(&cancel, &|_| {}).unwrap_err(),
+            repo.sync_submodules(&cancel, &|_| {}).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(error.message.contains("Jujutsu"), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn disabling_git_preserves_jj_in_mixed_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let git_root = root.join("git");
+        let jj_root = root.join("jj");
+        git_init(&git_root);
+        git_init(&jj_root);
+        std::fs::create_dir_all(jj_root.join(".jj")).unwrap();
+        let repos = Repos::discover(root, &|_| false).unwrap();
+        assert_eq!(repos.all().len(), 2);
+        let filtered = repos.with_git_enabled(false, root);
+        assert!(filtered.at_root(&git_root).is_none());
+        assert_eq!(filtered.at_root(&jj_root).unwrap().kind(), crate::VcsKind::Jj);
+        assert_eq!(filtered.roots(), vec![jj_root]);
     }
 
     #[test]
@@ -536,15 +598,6 @@ mod tests {
         git_init(&root);
         std::fs::create_dir_all(root.join("web")).unwrap();
         std::fs::write(root.join("web/page.html"), "v1").unwrap();
-        let git = |dir: &Path, args: &[&str]| {
-            let ok = Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
-                .args(args)
-                .current_dir(dir)
-                .status()
-                .is_ok_and(|s| s.success());
-            assert!(ok, "git {args:?}");
-        };
         git(&root, &["add", "."]);
         git(&root, &["commit", "-qm", "init"]);
         git_init(&root.join("web"));
@@ -616,5 +669,92 @@ mod tests {
         std::fs::remove_file(root.join(".jj")).unwrap();
         std::fs::create_dir(root.join(".jj")).unwrap();
         assert_eq!(Repo::discover(root).unwrap().unwrap().kind(), crate::VcsKind::Jj);
+    }
+
+    #[test]
+    fn stale_worktree_is_marked_stale_and_skipped_on_subsequent_refreshes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        git_init(&root);
+        std::fs::write(root.join("README.md"), "hello\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "init"]);
+
+        let wt = root.join("wt").join("mod").join("stale-wt");
+        git(&root, &["worktree", "add", "-q", "-b", "stale-wt", wt.to_str().unwrap()]);
+
+        let repos = Repos::discover(&root, &|_| false).unwrap();
+        assert_eq!(repos.all().len(), 2);
+        for r in repos.all() {
+            r.set_execution_allowed(true);
+            assert!(!r.is_stale());
+        }
+        let wt_repo = repos.at_root(&wt).unwrap().clone();
+        let main_repo = repos.at_root(&root).unwrap().clone();
+
+        // Move the worktree's git metadata dir away (a stale worktree, #5514).
+        let wt_git_dir = wt_repo.metadata_dirs().unwrap()[0].clone();
+        let moved = wt_git_dir.with_extension("moved");
+        std::fs::rename(&wt_git_dir, &moved).unwrap();
+        std::fs::write(root.join("dirty.txt"), "changed\n").unwrap();
+
+        // First status refresh detects the stale worktree, marks it stale, and still returns healthy repo changes.
+        let status = repos.status().unwrap();
+        assert!(wt_repo.is_stale(), "stale worktree must be marked stale after first failed refresh");
+        assert!(!main_repo.is_stale(), "healthy enclosing repo must stay active");
+        assert!(status.iter().any(|f| f.rel_path == "dirty.txt"), "{status:?}");
+
+        // Subsequent refreshes must skip the stale worktree without invoking its status callback again.
+        let called_roots = std::cell::RefCell::new(Vec::new());
+        let second = repos
+            .read_status(repos.all_status_groups(), |r, _| {
+                called_roots.borrow_mut().push(r.root().to_path_buf());
+                (r as &dyn Backend).status()
+            })
+            .unwrap();
+        assert_eq!(called_roots.into_inner(), vec![root.clone()], "stale worktree must not be retried");
+        assert!(second.iter().any(|f| f.rel_path == "dirty.txt"), "{second:?}");
+
+        // Querying paths solely inside the stale worktree also degrades cleanly without erroring or retrying.
+        let wt_paths = repos.status_paths(&[wt.join("README.md")]).unwrap();
+        assert!(wt_paths.is_empty());
+
+        // Once the metadata is back (`git worktree repair`, a drive reconnected), the worktree is read again.
+        std::fs::rename(&moved, &wt_git_dir).unwrap();
+        std::fs::write(wt.join("wt-dirty.txt"), "changed\n").unwrap();
+        let called_roots = std::cell::RefCell::new(Vec::new());
+        let third = repos
+            .read_status(repos.all_status_groups(), |r, _| {
+                called_roots.borrow_mut().push(r.root().to_path_buf());
+                (r as &dyn Backend).status()
+            })
+            .unwrap();
+        assert!(!wt_repo.is_stale(), "a restored worktree is no longer stale");
+        assert_eq!(called_roots.into_inner(), vec![root.clone(), wt.clone()]);
+        assert!(third.iter().any(|f| f.rel_path.ends_with("wt-dirty.txt")), "{third:?}");
+    }
+
+    #[test]
+    fn stale_worktree_directory_deletion_stops_reopening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        git_init(&root);
+        std::fs::write(root.join("a.txt"), "1\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "init"]);
+
+        let wt = root.join("wt-gone");
+        git(&root, &["worktree", "add", "-q", "-b", "wt-gone", wt.to_str().unwrap()]);
+        let wt_repo = Repo::discover(&wt).unwrap().unwrap();
+        wt_repo.set_execution_allowed(true);
+        assert!(wt_repo.head().is_ok());
+        assert!(!wt_repo.is_stale());
+
+        // Delete the worktree directory itself (triggers Windows os error 267 if git CLI is spawned there).
+        std::fs::remove_dir_all(&wt).unwrap();
+        assert!(wt_repo.head().is_err());
+        assert!(wt_repo.is_stale());
+        assert!(wt_repo.status().is_err());
+        assert!(wt_repo.ignored_files().is_err());
     }
 }

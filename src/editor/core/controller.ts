@@ -282,6 +282,16 @@ export function tabTrailing(input: EditorInput, kinds: EditorKinds): ReactNode {
   }
 }
 
+/** A kind's tab tint; `undefined` when it has none (the tab falls back to file colours). */
+export function tabTint(input: EditorInput, kinds: EditorKinds): string | undefined {
+  const kind = kinds.get(input.kind);
+  try {
+    return kind?.tabTint?.(input);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Unsaved changes or a VCS status: what Close Unmodified Tabs and the tab limit's policy keep. */
 function tabModified(tab: Tab): boolean {
   return (
@@ -486,7 +496,7 @@ export class EditorController implements SlotHost {
     if (this.manager.backend.onFsChanged)
       this.disposers.push(this.manager.backend.onFsChanged((e) => this.onFilesRemoved(e.removed)));
     if (this.manager.backend.onDiskConflict)
-      this.disposers.push(this.manager.backend.onDiskConflict((e) => this.onDiskConflict(e.path)));
+      this.disposers.push(this.manager.backend.onDiskConflict((e) => this.onDiskConflict(e.path, e.deleted)));
     const onWindowBlur = () => {
       if (this.autoSave() && !this.closeSession) {
         void this.manager.saveAll("auto");
@@ -1355,17 +1365,20 @@ export class EditorController implements SlotHost {
     await this.projectTransition;
     this.checkOpening(generation);
     // Files opened with another application, then images/binary/huge files in a
-    // contributed viewer, unless already open as text.
+    // contributed viewer, unless already open as text: in a tab, or kept without one for its
+    // unsaved changes, which a viewer without its own document would hide while Save writes them.
     if (!o.asText && !findTab(useTabs.getState(), fileKey(path))) {
-      if (o.external === false ? opensExternally(path) : await openFileExternally(path)) return;
+      const kept = this.manager.get(path)?.getMeta().dirty;
+      if (!kept && (o.external === false ? opensExternally(path) : await openFileExternally(path))) return;
       const viewer = await resolveFileEditor(path);
       if (viewer) {
+        const hides = kept && !documentLifecycle(viewer.input, useContributions.getState().editorKinds);
         try {
-          await this.admitInput(viewer.input, o, generation, viewer);
+          if (!hides) await this.admitInput(viewer.input, o, generation, viewer);
         } finally {
           await viewer.rollback();
         }
-        return;
+        if (!hides) return;
       }
     }
     await this.admitInput(fileInput(path), o, generation);
@@ -1991,19 +2004,38 @@ export class EditorController implements SlotHost {
   }
   /** Reload from Disk: re-reads the open, unmodified documents of `paths`. */
   /**
-   * A file changed on disk while its buffer had unsaved changes: the buffer keeps them (autosave
-   * leaves the file alone) until the user loads the disk version or saves over it.
+   * A file changed on disk while its buffer had unsaved changes, or turned binary under a clean
+   * one: the buffer keeps its text (autosave leaves the file alone) until the user loads the disk
+   * version or saves over it. A deleted file has nothing to load: saving recreates it.
    */
-  private onDiskConflict(path: string) {
+  private onDiskConflict(path: string, deleted: boolean) {
     const key = `disk-conflict:${path}`;
+    if (deleted) {
+      // Nothing on disk to load: saving recreates the file.
+      notifications().notify({
+        level: "warning",
+        key,
+        sticky: true,
+        title: tx`${basename(path)} was deleted on disk`,
+        body: tx(
+          "The file was deleted while it has unsaved changes in the editor. Saving recreates it with the editor's version.",
+        ),
+        actions: [{ label: tx("Keep Editor Changes"), run: () => {} }],
+      });
+      return;
+    }
     notifications().notify({
       level: "warning",
       key,
       sticky: true,
       title: tx`${basename(path)} changed on disk`,
-      body: tx(
-        "The file was changed outside the IDE while it has unsaved changes in the editor. Saving keeps the editor's version and overwrites the file.",
-      ),
+      body: this.manager.get(path)?.getMeta().dirty
+        ? tx(
+            "The file was changed outside the IDE while it has unsaved changes in the editor. Saving keeps the editor's version and overwrites the file.",
+          )
+        : tx(
+            "The file was replaced outside the IDE with content that can't be shown as text. Saving keeps the editor's version and overwrites the file.",
+          ),
       actions: [
         {
           label: tx("Load Changes from Disk"),
@@ -2414,6 +2446,14 @@ export class EditorController implements SlotHost {
 
   activePath(): string | null {
     return this.activeSlot?.model.path ?? this.activeTabOf()?.input.path ?? null;
+  }
+
+  /** Copies an open file's current buffer without saving it; null when no editor document owns `path`. */
+  async copyAs(path: string, target: string): Promise<boolean | null> {
+    const model = this.manager.get(path);
+    if (!model || model.closed || model.virtual || isUntitledUri(path)) return null;
+    await model.sync.whenIdle();
+    return this.manager.backend.copyAs(model.doc, target);
   }
 
   activeCursor() {

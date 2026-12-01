@@ -204,22 +204,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-      - name: Export updater signing credentials when configured
-        if: runner.os != 'macOS'
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          for var in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
-            if [[ -n "${!var}" ]]; then
-              printf '%s<<__EOF__\n%s\n__EOF__\n' "$var" "${!var}" >> "$GITHUB_ENV"
-            fi
-          done
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and sign Linux bundles
+        uses: tauri-apps/tauri-action@v0
         if: runner.os != 'macOS'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           tagName: ${{ env.TAG }}
@@ -391,6 +382,40 @@ jobs:
       - name: Remove dependency-cache snapshot
         run: rm -f target/.release-inputs.json
 
+  server-signatures:
+    needs: [create-release, server]
+    runs-on: ubuntu-24.04
+    steps:
+      - *owned-draft
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.create-release.outputs.commit_sha }}" }
+      - uses: pnpm/action-setup@v6
+        with: { version: 11 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Sign server archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Server downloads require updater signatures}"
+          mkdir -p "$RUNNER_TEMP/server"
+          cd "$RUNNER_TEMP/server"
+          for os in macos linux; do
+            for arch in aarch64 x86_64; do
+              asset="openidea-server-$os-$arch.gz"
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$asset" -p "$asset.sha256"
+              sha256sum --check "$asset.sha256"
+              cd "$GITHUB_WORKSPACE"
+              pnpm exec tauri signer sign "$RUNNER_TEMP/server/$asset"
+              cd "$RUNNER_TEMP/server"
+              test -s "$asset.sig"
+              gh release upload "$TAG" "$asset.sig" --repo "$GITHUB_REPOSITORY" --clobber
+            done
+          done
+
   # Official plugins are published by l0ng-ai/openidea.
   # # The official plugins, signed, and the marketplace index released apps read
   # # (releases/latest/download/plugins-index.json). They are not in the
@@ -544,7 +569,7 @@ jobs:
 
   publish:
     # Add plugins back here if fork plugin publishing is re-enabled.
-    needs: [create-release, build, server, notarize-macos, updater-manifest]
+    needs: [create-release, build, server, server-signatures, notarize-macos, updater-manifest]
     runs-on: ubuntu-24.04
     steps:
       - *owned-draft

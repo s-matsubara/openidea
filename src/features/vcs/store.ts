@@ -23,6 +23,10 @@ export interface RepoHead {
   headCommit: string | null;
   shallow?: boolean;
   interactiveRebase?: boolean;
+  /** The root `.gitattributes` tracks files with Git LFS. */
+  lfs?: boolean;
+  /** Submodules (repository-relative) whose checkout was never initialized. */
+  uninitializedSubmodules?: string[];
 }
 
 export interface VcsState {
@@ -314,6 +318,9 @@ export function refreshNow(): Promise<void> {
           error: null,
         });
         setContext("vcsAvailable", false);
+        setContext("vcsShallowRepositories", "");
+        setContext("vcsLfsRepositories", false);
+        setContext("vcsUninitializedSubmodules", false);
         applyStatus([], null);
         return;
       }
@@ -354,7 +361,14 @@ export function refreshNow(): Promise<void> {
           .filter((r) => r.kind !== "jj")
           .map((r) => [
             r.root,
-            { head: r.head, headCommit: r.headCommit, shallow: !!r.shallow, interactiveRebase: r.interactiveRebase },
+            {
+              head: r.head,
+              headCommit: r.headCommit,
+              shallow: !!r.shallow,
+              interactiveRebase: r.interactiveRebase,
+              lfs: r.lfs,
+              uninitializedSubmodules: r.uninitializedSubmodules,
+            },
           ]),
       );
       const resolvedConflicts = new Set(
@@ -373,6 +387,14 @@ export function refreshNow(): Promise<void> {
         branchRoots: sameBranchRoots ? s.branchRoots : branchRoots,
       });
       if (repo !== s.repo || !sameRoots) useVcs.setState({ roots: sameRoots ? s.roots : roots, repo });
+      setContext(
+        "vcsLfsRepositories",
+        vcsRoots.some((r) => r.lfs),
+      );
+      setContext(
+        "vcsUninitializedSubmodules",
+        vcsRoots.some((r) => r.uninitializedSubmodules?.length),
+      );
       setContext(
         "vcsShallowRepositories",
         vcsRoots
@@ -588,6 +610,8 @@ export function installVcsStore(): () => void {
     useVcs.setState({ ...initial, available, root, version: useVcs.getState().version + 1 });
     setContext("vcsAvailable", available);
     setContext("vcsShallowRepositories", "");
+    setContext("vcsLfsRepositories", false);
+    setContext("vcsUninitializedSubmodules", false);
     setFileDecorations("vcs", new Map());
     if (available && isTauri()) void refreshNow();
     else if (project) void discoverRoots();
@@ -641,6 +665,8 @@ export function installVcsStore(): () => void {
     setContext("vcsAvailable", false);
     setContext("vcsFetchDisabled", false);
     setContext("vcsShallowRepositories", "");
+    setContext("vcsLfsRepositories", false);
+    setContext("vcsUninitializedSubmodules", false);
     setFileDecorations("vcs", new Map());
   };
 }

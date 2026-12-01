@@ -37,6 +37,7 @@ mod pull;
 mod scope;
 mod server;
 mod source_actions;
+mod switch_source_header;
 mod tcp;
 mod text;
 mod ts_file_moves;
@@ -4521,6 +4522,21 @@ impl LspManager {
                 Err(IdeError::unavailable(s.status_message().unwrap_or_else(|| format!("{} failed to start", s.name))))
             }
         }
+    }
+
+    /// Stops `server` on request. It stays down until a document it serves is opened again,
+    /// which starts it like any first start.
+    pub async fn stop(&self, server: ide_core::ServerId) -> IdeResult<()> {
+        let _reconfigure = self.reconfigure_lock.lock().await;
+        let s = self
+            .servers
+            .lock()
+            .iter()
+            .find(|s| s.id == server)
+            .cloned()
+            .ok_or_else(|| IdeError::not_found(format!("unknown language server {server}")))?;
+        self.stop_instance(&s, true).await;
+        Ok(())
     }
 
     /// Gracefully stops the current instance (`shutdown` + `exit`, then kill).

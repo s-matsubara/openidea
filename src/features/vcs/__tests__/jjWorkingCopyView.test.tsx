@@ -796,7 +796,9 @@ it("opens the selected jj source on F4 and leaves deleted files closed", async (
   expect(readDiff).not.toHaveBeenCalled();
 });
 
-it("opens the explicit jj diff from the new-window action in a jj-only project", async () => {
+it.each([true, false])("opens the jj diff in a new window with Git enabled=%s", async (enabled) => {
+  const previous = useProject.getState().settings;
+  useProject.setState({ settings: { vcs: { git: { enabled } } } as never });
   const dispose = registerVcsActions();
   setContext("vcsAvailable", false);
   setContext("vcsJjAvailable", true);
@@ -813,6 +815,7 @@ it("opens the explicit jj diff from the new-window action in a jj-only project",
     expect(readDiff).not.toHaveBeenCalled();
   } finally {
     dispose();
+    useProject.setState({ settings: previous });
     setContext("vcsJjAvailable", false);
   }
 });
