@@ -85,7 +85,7 @@ import { wheelZoomStep } from "@/platform/wheelZoom";
 import { iconNode } from "@/ui/iconNode";
 import { isMarkdownPath } from "../fileKinds";
 import { attachPanZoom } from "../panZoom";
-import { imageUrl } from "../previewImages";
+import { watchImageUrl } from "../previewImages";
 
 /**
  * Line of the heading `anchor` in the Markdown file `path`, from an open editor's text (unsaved
@@ -502,6 +502,7 @@ function MarkdownPreview({ path, tabId, sync }: { path: string; tabId: string; s
         size(img, { w: img.naturalWidth, h: img.naturalHeight });
       }
     };
+    const unwatch: Array<() => void> = [];
     const imgs = [...root.querySelectorAll<HTMLImageElement>("img[data-src]")];
     imgs.forEach((img) => {
       attachImagePanZoom(img);
@@ -517,9 +518,22 @@ function MarkdownPreview({ path, tabId, sync }: { path: string; tabId: string; s
         img.title = "Remote images are not loaded";
         return;
       }
-      imageUrl(target.path).then(
-        (url) => live && bindImageUrl(img, url, true),
-        () => live && img.classList.add(styles.blocked!),
+      unwatch.push(
+        watchImageUrl(target.path, (url) => {
+          img.classList.toggle(styles.blocked!, url === null);
+          if (img.getAttribute("src") === url) return;
+          const box = img.closest<HTMLElement>(`.${IMAGE_ZOOM}`)!;
+          delete img.dataset.naturalWidth;
+          delete box.dataset.naturalWidth;
+          box.style.removeProperty("--image-width");
+          size(img);
+          if (url === null) {
+            img.onload = null;
+            img.removeAttribute("src");
+          } else {
+            bindImageUrl(img, url, true);
+          }
+        }),
       );
     });
     root.querySelectorAll<HTMLElement>("pre > code").forEach((code) => {
@@ -533,6 +547,7 @@ function MarkdownPreview({ path, tabId, sync }: { path: string; tabId: string; s
     });
     return () => {
       live = false;
+      for (const stop of unwatch) stop();
       for (const img of imgs) img.onload = null;
     };
   }, [html, path]);

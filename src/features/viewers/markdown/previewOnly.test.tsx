@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { editorContributions, useShownLine, type EditorDocContext } from "@/editor/api";
+import { commands, emitLocalIdeEvent } from "@/platform/ipc";
+import { registerPreviewImageChanges } from "../previewImages";
 
 const { registerMarkdownLiveSource, useLiveMarkdown } = await import("./live");
 const { MarkdownEditor } = await import("./MarkdownEditor");
@@ -62,6 +64,51 @@ describe("Markdown Preview only", () => {
   const shown = () => renderHook(() => useShownLine(path)).result.current;
   const goTo = (line: number) =>
     act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(line + 1).from) }));
+
+  const imagePath = "/p/images/chart.svg";
+  const svg = (width: number) => `data:image/svg+xml;base64,${btoa(`<svg width="${width}" height="20"></svg>`)}`;
+  const previewChart = async () => {
+    disposers.push(registerPreviewImageChanges());
+    const read = vi.spyOn(commands, "fsReadImage").mockResolvedValue({ status: "ok", data: svg(80) });
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "![Chart](./images/chart.svg)" } });
+    preview();
+    const image = () => screen.getByAltText<HTMLImageElement>("Chart");
+    await vi.waitFor(() => expect(image().src).toBe(svg(80)));
+    return { read, image };
+  };
+
+  it("reloads a replaced local image without editing the Markdown", async () => {
+    const { read, image } = await previewChart();
+    act(() => emitLocalIdeEvent({ type: "fsChanged", created: [], modified: ["/p/unrelated.png"], removed: [] }));
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockResolvedValue({ status: "ok", data: svg(160) });
+    act(() => emitLocalIdeEvent({ type: "fsChanged", created: [], modified: [imagePath], removed: [] }));
+    await vi.waitFor(() => expect(image().src).toBe(svg(160)));
+    expect(image().closest<HTMLElement>(".image-zoom")?.style.getPropertyValue("--image-width")).toBe("160px");
+  });
+
+  it("reloads an image when its parent folder is removed and recreated", async () => {
+    const { read, image } = await previewChart();
+    read.mockResolvedValue({ status: "error", error: { kind: "notFound", message: imagePath } });
+    act(() => emitLocalIdeEvent({ type: "fsChanged", created: [], modified: [], removed: ["/p/images"] }));
+    await vi.waitFor(() => expect(image().hasAttribute("src")).toBe(false));
+
+    read.mockResolvedValue({ status: "ok", data: svg(320) });
+    act(() => emitLocalIdeEvent({ type: "fsChanged", created: ["/p/images"], modified: [], removed: [] }));
+    await vi.waitFor(() => expect(image().src).toBe(svg(320)));
+  });
+
+  it("refreshes unwatched files when returning to the app or reopening the preview", async () => {
+    const { read, image } = await previewChart();
+    read.mockResolvedValue({ status: "ok", data: svg(240) });
+    fireEvent.focus(window);
+    await vi.waitFor(() => expect(image().src).toBe(svg(240)));
+
+    await act(async () => useMarkdownModes.setState({ byTab: { t: "editor" } }));
+    read.mockResolvedValue({ status: "ok", data: svg(480) });
+    act(() => useMarkdownModes.setState({ byTab: { t: "preview" } }));
+    await vi.waitFor(() => expect(image().src).toBe(svg(480)));
+  });
 
   it("scrolls to where the hidden editor's caret is sent, again on the same place", () => {
     const el = preview();

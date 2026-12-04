@@ -35,6 +35,7 @@ import {
 } from "./fileKinds";
 import { ImageViewer, toggleChessboard, useImageViewers } from "./ImageViewer";
 import { HexViewer } from "./HexViewer";
+import { registerPreviewImageChanges } from "./previewImages";
 import { registerMarkdownLiveSource } from "./markdown/live";
 import { setMarkdownMode, useMarkdownModes, useMarkdownSourceHidden } from "./markdown/modes";
 import type { LayoutMode } from "./layoutModes";
@@ -127,6 +128,7 @@ function markdownActions(): Action[] {
 export function activate(): () => void {
   const probes = new Map<string, Promise<FileProbe>>();
   const disposers = [
+    registerPreviewImageChanges(),
     // Open tabs gain or lose the Markdown preview when File Types change.
     onFileTypesChange(() => useTextEditorWrappers.setState((w) => ({ wrappers: new Map(w.wrappers) }))),
     // Files associated with another application (Settings › Editor › File Types)
