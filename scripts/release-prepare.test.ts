@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +16,34 @@ import {
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+it("rejects the Release 46 mismatch before changing any release files", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-preflight-"));
+  dirs.push(root);
+  for (const dir of ["scripts", "src-tauri", "node_modules/@tauri-apps/plugin-dialog", "node_modules/.pnpm"]) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  for (const file of ["release-prepare.ts", "verify-tauri-versions.py"]) {
+    copyFileSync(new URL(file, import.meta.url), join(root, "scripts", file));
+  }
+  const files = {
+    "package.json": JSON.stringify({ version: "2026.2.29", dependencies: { "@tauri-apps/plugin-dialog": "^2.8.4" } }),
+    "src-tauri/Cargo.toml": '[package]\nname = "openidea"\nversion = "2026.2.29"\n',
+    "src-tauri/tauri.conf.json": '{"version":"2026.2.29"}',
+    "Cargo.lock": '[[package]]\nname = "tauri-plugin-dialog"\nversion = "2.8.3"\n',
+    "node_modules/@tauri-apps/plugin-dialog/package.json": '{"version":"2.9.0"}',
+    "pnpm-lock.yaml": "fixture lock\n",
+    "node_modules/.pnpm/lock.yaml": "fixture lock\n",
+  };
+  for (const [path, content] of Object.entries(files)) writeFileSync(join(root, path), content);
+  const result = spawnSync(process.execPath, [join(root, "scripts/release-prepare.ts"), "2026.2.30"], {
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Tauri dependency version check failed");
+  expect(result.stderr).toContain("2.8.3 / @tauri-apps/plugin-dialog 2.9.0");
+  for (const [path, content] of Object.entries(files)) expect(readFileSync(join(root, path), "utf8")).toBe(content);
+});
 
 function repo(wit: Record<string, string>, snapshot: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "release-prepare-"));

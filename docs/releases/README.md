@@ -4,6 +4,14 @@ Use the personal repository `s-matsubara/openidea`. After merging and verifying
 changes, prepare the next unused `vYYYY.x.x` version with `pnpm release:prepare`,
 commit it using the fork's noreply identity, and follow this order:
 
+Before preparing a version, run `pnpm install --frozen-lockfile` and
+`python3 scripts/verify-tauri-versions.py` (Python 3.11+). The latter compares
+installed Tauri JS packages with `Cargo.lock` using the build CLI's major/minor
+compatibility rule. `release:prepare` runs it before changing any files. It needs
+no native build or network; it does not replace platform build validation.
+`tauri info` also reports these mismatches, but exits successfully even when one
+is present. Keep paired dependencies aligned when refreshing either lockfile.
+
 1. Normally push the final commit to `main` and verify the remote commit.
 2. Create and push a new tag on that commit. Never move an existing tag. Create
    tags from the updated main containing the dispatch-only workflow: historical

@@ -88,6 +88,12 @@ function main() {
   const current = cargoVersion(readFileSync(join(root, "src-tauri/Cargo.toml"), "utf8"));
   if (compare(version, current) <= 0) throw new Error(`${version} is not newer than the current ${current}`);
 
+  // Fail before editing versions or refreshing Cargo.lock. `tauri info` reports mismatches
+  // with exit code zero; this offline check enforces the build CLI's major/minor rule.
+  const tauri = spawnSync("python3", [join(root, "scripts/verify-tauri-versions.py")], { cwd: root, stdio: "inherit" });
+  if (tauri.error) throw tauri.error;
+  if (tauri.status !== 0) throw new Error("Tauri dependency version check failed");
+
   edit(join(root, "src-tauri/Cargo.toml"), (text) => setCargoVersion(text, version));
   edit(join(root, "package.json"), (text) => setJsonVersion(text, version));
   edit(join(root, "src-tauri/tauri.conf.json"), (text) => setJsonVersion(text, version));
