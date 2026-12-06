@@ -1,4 +1,9 @@
+import type { JjBlameTarget } from "@/bindings";
+import type { EditorView } from "@codemirror/view";
 import type { DiffSide } from "./diffInput";
+import type { DiffViewerHost, DiffViewerPane } from "./diffViewerProviders";
+import { getContext } from "@/platform/context";
+import { toggleAnnotations, toggleJjAnnotations } from "./blame";
 
 /** What `git blame` annotates a diff side with. */
 export interface DiffBlameTarget {
@@ -6,6 +11,25 @@ export interface DiffBlameTarget {
   path: string;
   /** Blame history; unset for the working file, which follows HEAD and edits like the editor's annotations. */
   revision?: string;
+}
+
+export interface DiffBlamePane extends DiffBlameTarget {
+  view: EditorView;
+  jj?: JjBlameTarget;
+}
+
+export function diffBlamePane(host: DiffViewerHost, pane: DiffViewerPane): DiffBlamePane | null {
+  const { path, left, right } = host.data;
+  const side = pane.side === "left" ? left : right;
+  if ("jjBlame" in side && side.jjBlame) return { path, view: pane.view, jj: side.jjBlame };
+  const target = diffBlameTarget(pane.side === "left" ? left : right, path, !!getContext().vcsAvailable);
+  if (!target) return null;
+  return { ...target, view: pane.view };
+}
+
+export function toggleDiffBlame({ view, path, revision, jj }: DiffBlamePane) {
+  if (jj) return toggleJjAnnotations(view, jj);
+  return toggleAnnotations(view, path, revision ? view.state.doc.toString() : undefined, revision);
 }
 
 /**

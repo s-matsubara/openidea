@@ -15,12 +15,39 @@ export const commands = {
 	/**  Answers a non-blocking question, without cancelling the current turn. */
 	agentAnswerQuestion: (task: string, question: string, answer: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_answer_question", { task, question, answer })),
 	agentArchive: (task: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_archive", { task })),
+	/**  Deletes an automation and its run history entries. */
+	agentAutomationDelete: (id: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_automation_delete", { id })),
+	/**  Exports automation `id` into portable `.automation.md` text. */
+	agentAutomationExportMarkdown: (id: string) => typedError<string, IdeError>(__TAURI_INVOKE("agent_automation_export_markdown", { id })),
+	/**  Imports a `.automation.md` template into the current project (or as ChatOnly) with `enabled = false`. */
+	agentAutomationImportMarkdown: (markdown: string, chatOnly: boolean, provider: string) => typedError<AgentAutomation, IdeError>(__TAURI_INVOKE("agent_automation_import_markdown", { markdown, chatOnly, provider })),
+	/**  Marks one run, one automation's runs, or all runs in the current window's scope as read. */
+	agentAutomationMarkRead: (runId: string | null, automationId: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_automation_mark_read", { runId, automationId })),
+	/**  Pauses all enabled schedules (for the current window's project, or across all projects when `all_projects` is true). */
+	agentAutomationPauseAll: (allProjects: boolean) => typedError<number, IdeError>(__TAURI_INVOKE("agent_automation_pause_all", { allProjects })),
+	/**  Previews the next `count` firing timestamps (epoch ms) for a schedule trigger. */
+	agentAutomationPreviewSchedule: (trigger: AutomationTrigger, count: number | null) => typedError<(number | null)[], IdeError>(__TAURI_INVOKE("agent_automation_preview_schedule", { trigger, count })),
+	/**  Immediately triggers a manual run of automation `id`. */
+	agentAutomationRunNow: (id: string) => typedError<AutomationRun, IdeError>(__TAURI_INVOKE("agent_automation_run_now", { id })),
+	/**  Lists paginated automation run history. */
+	agentAutomationRuns: (automationId: string | null, cursor: number | null, limit: number | null) => typedError<AutomationRunsPage, IdeError>(__TAURI_INVOKE("agent_automation_runs", { automationId, cursor, limit })),
+	/**  Creates or updates an [`AgentAutomation`]. Project-scoped automations require a trusted project. */
+	agentAutomationSave: (input: SaveAutomationInput) => typedError<AgentAutomation, IdeError>(__TAURI_INVOKE("agent_automation_save", { input })),
+	/**  Enables or pauses an automation schedule. */
+	agentAutomationSetEnabled: (id: string, enabled: boolean) => typedError<AgentAutomation, IdeError>(__TAURI_INVOKE("agent_automation_set_enabled", { id, enabled })),
+	/**
+	 *  Returns the current project's automations, first page of run history, active session schedules,
+	 *  and scheduler/boot-service status.
+	 */
+	agentAutomationSnapshot: (remote: boolean) => typedError<AutomationSnapshot, IdeError>(__TAURI_INVOKE("agent_automation_snapshot", { remote })),
 	/**  Content of `path` as `view` compares it (without: when the task started), the left side of its diff. */
 	agentBaseText: (task: string, path: IpcPath, view: AgentChangesView | null) => typedError<string | null, IdeError>(__TAURI_INVOKE("agent_base_text", { task, path, view })),
 	/**  Stops the task's current turn, or with `subagent` only that subagent's work. */
 	agentCancel: (task: string, subagent: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_cancel", { task, subagent })),
 	/**  The task's changed files as `view` compares them (without: since it started). */
 	agentChanges: (task: string, view: AgentChangesView | null) => typedError<AgentChange[], IdeError>(__TAURI_INVOKE("agent_changes", { task, view })),
+	/**  Installs a missing built-in CLI on the project host using the command shown in Agent Setup. */
+	agentCliInstall: (provider: string, approvedCommand: string, request: RequestId) => typedError<AgentCliInstallResult, IdeError>(__TAURI_INVOKE("agent_cli_install", { provider, approvedCommand, request })),
 	/**  Installs the exact version offered if the selected installation still matches. */
 	agentCliUpdate: (provider: string, offer: AgentCliOffer, request: RequestId) => typedError<AgentCliUpdateResult, IdeError>(__TAURI_INVOKE("agent_cli_update", { provider, offer, request })),
 	/**  Checks the selected installation without modifying it. */
@@ -121,6 +148,20 @@ export const commands = {
 	 *  never modifying the file on disk.
 	 */
 	agentMemorySetMode: (id: string, scope: McpScope, mode: AgentMemoryMode, agents: string[]) => typedError<AgentMemoryCatalog, IdeError>(__TAURI_INVOKE("agent_memory_set_mode", { id, scope, mode, agents })),
+	/**  Registers a marketplace source (`owner/repo[#ref]`, GitHub URL, or local path) in `scope`. */
+	agentPluginsAddMarketplace: (scope: McpScope, source: string) => typedError<AgentPluginCatalog, IdeError>(__TAURI_INVOKE("agent_plugins_add_marketplace", { scope, source })),
+	/**  Browses installable plugins inside a marketplace (`owner/repo[#ref]`, GitHub URL, or local directory/manifest). */
+	agentPluginsBrowseMarketplace: (source: string, request: RequestId) => typedError<AgentMarketplaceBrowseResult, IdeError>(__TAURI_INVOKE("agent_plugins_browse_marketplace", { source, request })),
+	/**  Atomically installs a previewed agent plugin into the selected harness's native plugin directory. */
+	agentPluginsInstall: (input: InstallAgentPluginRequest, request: RequestId) => typedError<AgentPluginCatalog, IdeError>(__TAURI_INVOKE("agent_plugins_install", { input, request })),
+	/**  Lists all discovered agent plugin bundles, registered/discovered marketplaces, and projection counts. */
+	agentPluginsList: () => typedError<AgentPluginCatalog, IdeError>(__TAURI_INVOKE("agent_plugins_list")),
+	/**  Previews an agent plugin bundle from GitHub or a local folder before installation, scanning files and capabilities. */
+	agentPluginsPreview: (source: string, subpath: string | null, marketplace: string | null, request: RequestId) => typedError<AgentPluginPreview, IdeError>(__TAURI_INVOKE("agent_plugins_preview", { source, subpath, marketplace, request })),
+	/**  Removes a registered marketplace source from `scope`. */
+	agentPluginsRemoveMarketplace: (scope: McpScope, source: string) => typedError<AgentPluginCatalog, IdeError>(__TAURI_INVOKE("agent_plugins_remove_marketplace", { scope, source })),
+	/**  Enables or disables an installed plugin in that harness's native configuration. */
+	agentPluginsSetEnabled: (id: string, scope: McpScope, enabled: boolean, approveCapabilities: boolean, capabilityHash: string | null) => typedError<AgentPluginCatalog, IdeError>(__TAURI_INVOKE("agent_plugins_set_enabled", { id, scope, enabled, approveCapabilities, capabilityHash })),
 	/**  Wakes any task waiting in the transient network outage loop so reachability is probed now. */
 	agentPokeNetwork: () => typedError<null, IdeError>(__TAURI_INVOKE("agent_poke_network")),
 	/**  Probes Copilot's model catalog for a staged GitHub account without persisting until Apply. */
@@ -175,6 +216,14 @@ export const commands = {
 	agentRollbackChanges: (task: string, paths: string[] | null, view: AgentChangesView | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_rollback_changes", { task, paths, view })),
 	/**  Sends a queued message now, interrupting the current turn. */
 	agentSendQueuedNow: (task: string, queued: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_send_queued_now", { task, queued })),
+	/**  Attaches a `Send Later` one-shot or `/loop` recurring schedule to an existing task session. */
+	agentSessionScheduleCreate: (input: CreateSessionScheduleInput) => typedError<SessionSchedule, IdeError>(__TAURI_INVOKE("agent_session_schedule_create", { input })),
+	/**  Cancels and deletes an in-session `Send Later` or `/loop` schedule. */
+	agentSessionScheduleDelete: (id: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_session_schedule_delete", { id })),
+	/**  Sends a queued `Send Later` prompt or fires a `/loop` iteration immediately. */
+	agentSessionScheduleRunNow: (id: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_session_schedule_run_now", { id })),
+	/**  Pauses or resumes an in-session `/loop` or `Send Later` schedule. */
+	agentSessionScheduleSetPaused: (id: string, paused: boolean) => typedError<SessionSchedule, IdeError>(__TAURI_INVOKE("agent_session_schedule_set_paused", { id, paused })),
 	/**  Sets additional launch arguments for a built-in ACP agent; an empty list resets them. */
 	agentSetAdditionalArgs: (id: string, args: string[]) => typedError<null, IdeError>(__TAURI_INVOKE("agent_set_additional_args", { id, args })),
 	/**  Arms or clears the one-shot auto-resume flag on active/interrupted tasks before window close. */
@@ -357,6 +406,20 @@ export const commands = {
 	/**  Writes text locally, without WebView user-activation requirements. */
 	clipboardWriteText: (text: string) => typedError<null, IdeError>(__TAURI_INVOKE("clipboard_write_text", { text })),
 	closeProject: () => __TAURI_INVOKE<void>("close_project"),
+	/**
+	 *  Settings › CMake › Cache variables: the `CMakeCache.txt` of `build_dir` (relative to the
+	 *  project, or absolute), empty while that directory is not configured. Reading runs nothing.
+	 */
+	cmakeCache: (buildDir: string) => typedError<CacheEntry[], IdeError>(__TAURI_INVOKE("cmake_cache", { buildDir })),
+	/**  Reading the profiles runs nothing, so an untrusted project lists them too. */
+	cmakeProfiles: () => typedError<CMakeProfileList, IdeError>(__TAURI_INVOKE("cmake_profiles")),
+	/**
+	 *  Build › CMake › Reset Cache and Reload: deletes `CMakeCache.txt` and `CMakeFiles` of `build_dir`
+	 *  (relative to the project, or absolute) for good — they are build output, so neither the Trash
+	 *  nor Local History keeps them — and returns the build type the cache held (empty when none), for
+	 *  the configure that follows to keep it. Nothing else in the directory is touched.
+	 */
+	cmakeResetCache: (buildDir: string) => typedError<string, IdeError>(__TAURI_INVOKE("cmake_reset_cache", { buildDir })),
 	/**  Reads the report a coverage run left behind. */
 	coverageCollect: (report: CoverageReportSpec) => typedError<CoverageSuite, IdeError>(__TAURI_INVOKE("coverage_collect", { report })),
 	/**
@@ -652,8 +715,8 @@ export const commands = {
 	/**  Python class facts for the inheritance inspections: tree-sitter, no language server. */
 	docPythonFacts: (doc: DocId) => typedError<PythonFacts, IdeError>(__TAURI_INVOKE("doc_python_facts", { doc })),
 	/**
-	 *  Rearrange Code: the edits that put the document's class members in arrangement order (Python
-	 *  for now); none when they already are or the language has no arrangement.
+	 *  Rearrange Code: the edits that put the document's class members in arrangement order (Python,
+	 *  TypeScript and JavaScript); none when they already are or the language has no arrangement.
 	 */
 	docRearrange: (doc: DocId) => typedError<TextEdit[], IdeError>(__TAURI_INVOKE("doc_rearrange", { doc })),
 	/**  Load Changes from Disk: discards the buffer's unsaved changes and reads its file again. */
@@ -690,6 +753,8 @@ export const commands = {
 	dockerContainerStats: (endpoint: DockerEndpoint, id: string) => typedError<DockerContainerStats, IdeError>(__TAURI_INVOKE("docker_container_stats", { endpoint, id })),
 	/**  Processes running inside a container (`docker top`). */
 	dockerContainerTop: (endpoint: DockerEndpoint, id: string) => typedError<DockerProcessList, IdeError>(__TAURI_INVOKE("docker_container_top", { endpoint, id })),
+	/**  Dev container resource limits, live usage (`docker stats`), `hostRequirements` and OOM state. */
+	dockerDevcontainerStatus: (endpoint: DockerEndpoint, folder: string, config: string, containerId: string | null) => typedError<DevContainerResourceStatus, IdeError>(__TAURI_INVOKE("docker_devcontainer_status", { endpoint, folder, config, containerId })),
 	/**
 	 *  Closes the connection's SSH tunnel and, when nothing else uses it, its SSH connection
 	 *  (Services › Disconnect); other endpoints keep nothing open.
@@ -771,6 +836,12 @@ export const commands = {
 	 *  the next request.
 	 */
 	flutterWidgetPreviewUrl: () => typedError<string, IdeError>(__TAURI_INVOKE("flutter_widget_preview_url")),
+	/**
+	 *  Resolves symlinks for a path inside the window's project roots and returns its canonical path.
+	 *  Rejects relative paths, `..` parent traversal, and paths outside those roots before touching
+	 *  the filesystem, and rejects symlink targets that canonicalize outside those roots.
+	 */
+	fsCanonicalize: (path: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("fs_canonicalize", { path })),
 	fsCompareDirectories: (left: string, right: string, mode: DirectoryCompareMode, request: RequestId, onProgress: Channel<DirectoryCompareProgress>) => typedError<DirectoryCompareEntry[], IdeError>(__TAURI_INVOKE("fs_compare_directories", { left, right, mode, request, onProgress })),
 	fsCopy: (from: string, to: string) => typedError<null, IdeError>(__TAURI_INVOKE("fs_copy", { from, to })),
 	fsCopyMerge: (sourceRoot: string, destinationRoot: string, path: string, overwrite: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("fs_copy_merge", { sourceRoot, destinationRoot, path, overwrite })),
@@ -804,6 +875,11 @@ export const commands = {
 	 *  definition). Prefers the unsaved buffer when the file is open.
 	 */
 	fsReadText: (path: string) => typedError<string, IdeError>(__TAURI_INVOKE("fs_read_text", { path })),
+	/**
+	 *  Reads many text files in one call, as `fs_read_text` does each (usage lists show a line from
+	 *  each of hundreds of files): `None` for one that can't be read.
+	 */
+	fsReadTexts: (paths: string[]) => typedError<(string | null)[], IdeError>(__TAURI_INVOKE("fs_read_texts", { paths })),
 	fsRename: (from: string, to: string) => typedError<null, IdeError>(__TAURI_INVOKE("fs_rename", { from, to })),
 	/**  The existing file or directory a path written in `from` names (`href`, `url()`, a string literal). */
 	fsResolveReference: (from: IpcPath, value: string) => typedError<IpcPath | null, IdeError>(__TAURI_INVOKE("fs_resolve_reference", { from, value })),
@@ -815,6 +891,8 @@ export const commands = {
 	/**
 	 *  Toggle Read-only Attribute: sets the writable bit (and the open document's
 	 *  state). Returns whether the file is read-only now.
+	 *  Off the main thread: opening a file for edit can ask a server (`svn lock`, `p4 edit`) and
+	 *  wait for a login.
 	 */
 	fsSetWritable: (path: string, writable: boolean) => typedError<boolean, IdeError>(__TAURI_INVOKE("fs_set_writable", { path, writable })),
 	/**
@@ -927,9 +1005,9 @@ export const commands = {
 	iosSimulatorOpenApp: () => typedError<null, IdeError>(__TAURI_INVOKE("ios_simulator_open_app")),
 	iosSimulatorShutdown: (udid: string) => typedError<null, IdeError>(__TAURI_INVOKE("ios_simulator_shutdown", { udid })),
 	/**
-	 *  The available iOS simulators, booted first; `None` outside macOS or when the project has no
-	 *  Xcode project or workspace at its root. Asked again whenever the chooser opens: `simctl` has
-	 *  no change feed, and one listing takes a fraction of a second.
+	 *  The available iOS simulators, booted first, then the paired iPhones and iPads; `None` outside
+	 *  macOS or when the project has no Xcode project or workspace at its root. Asked again whenever
+	 *  the chooser opens: `simctl` has no change feed, and one listing takes a fraction of a second.
 	 */
 	iosSimulators: () => typedError<IosSimulator[] | null, IdeError>(__TAURI_INVOKE("ios_simulators")),
 	/**  Incremental build of the jdtls workspace serving `module` (e.g. before HotSwap). */
@@ -1014,6 +1092,7 @@ export const commands = {
 	lspDocumentHighlights: (doc: DocId, pos: Pos) => typedError<Highlight[], IdeError>(__TAURI_INVOKE("lsp_document_highlights", { doc, pos })),
 	/**  Links in a document (`href`s, Markdown links, `#include`s…) from its language servers. */
 	lspDocumentLinks: (doc: DocId) => typedError<DocumentLink[], IdeError>(__TAURI_INVOKE("lsp_document_links", { doc })),
+	lspDocumentServers: (doc: DocId) => typedError<ServerId[], IdeError>(__TAURI_INVOKE("lsp_document_servers", { doc })),
 	/**
 	 *  Sets an argument of the call at `pos`; the edit reaches the document as the server's
 	 *  `workspace/applyEdit`, undoable like any other.
@@ -1045,6 +1124,12 @@ export const commands = {
 	 *  Cancel with `cancel_request(request)`.
 	 */
 	lspGotoImplementation: (request: RequestId, doc: DocId, pos: Pos, onPartial: Channel<Location[]>) => typedError<Location[], IdeError>(__TAURI_INVOKE("lsp_goto_implementation", { request, doc, pos, onPartial })),
+	/**
+	 *  Go-to `kind` (declaration, definition) of the symbols at `positions`, one list per position:
+	 *  the editor's "implements" gutter markers for languages without a type hierarchy (Rust).
+	 *  Cancel with `cancel_request(request)`.
+	 */
+	lspGotos: (request: RequestId, doc: DocId, kind: GotoKind, positions: Pos[]) => typedError<Location[][], IdeError>(__TAURI_INVOKE("lsp_gotos", { request, doc, kind, positions })),
 	/**  The class at `pos` and the members Pull Members Up / Push Members Down can move. */
 	lspHierarchyMembers: (request: RequestId, doc: DocId, pos: Pos, kind: HierarchyRefactoring) => typedError<HierarchyMembers, IdeError>(__TAURI_INVOKE("lsp_hierarchy_members", { request, doc, pos, kind })),
 	/**  Checks Pull Members Up / Push Members Down and computes the edit without applying it. */
@@ -1074,6 +1159,13 @@ export const commands = {
 	 *  language server runs: the question waits in that process, a remote project's server included.
 	 */
 	lspMessageRequestAnswer: (id: number, choice: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_message_request_answer", { id, choice })),
+	/**
+	 *  The files tsserver suggests for vtsls' Move to File code action `command`. Cancel with
+	 *  `cancel_request(request)`.
+	 */
+	lspMoveToFileTargets: (request: RequestId, doc: DocId, command: Command) => typedError<IpcPath[], IdeError>(__TAURI_INVOKE("lsp_move_to_file_targets", { request, doc, command })),
+	/**  Has vtsls open the document's `tsconfig.json` / `jsconfig.json` or the TS Server log. */
+	lspOpenTypescriptFile: (doc: DocId, what: TypeScriptFile) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_open_typescript_file", { doc, what })),
 	lspPrepareRename: (doc: DocId, pos: Pos) => typedError<Range | null, IdeError>(__TAURI_INVOKE("lsp_prepare_rename", { doc, pos })),
 	lspPrepareTypeHierarchy: (doc: DocId, pos: Pos) => typedError<HierarchyItem | null, IdeError>(__TAURI_INVOKE("lsp_prepare_type_hierarchy", { doc, pos })),
 	/**
@@ -1104,6 +1196,11 @@ export const commands = {
 	lspSnapshotCompletion: (path: string, text: string, pos: Pos, request: RequestId) => typedError<CompletionItem[], IdeError>(__TAURI_INVOKE("lsp_snapshot_completion", { path, text, pos, request })),
 	lspSnapshotDiagnostics: (path: string, text: string, request: RequestId) => typedError<Diagnostic[], IdeError>(__TAURI_INVOKE("lsp_snapshot_diagnostics", { path, text, request })),
 	lspSourceActionText: (path: string, text: string, kind: string, request: RequestId) => typedError<TextEdit[], IdeError>(__TAURI_INVOKE("lsp_source_action_text", { path, text, kind, request })),
+	/**
+	 *  Go to Source Definition (vtsls): the JavaScript implementation of the symbol at `pos`
+	 *  instead of its `.d.ts`. Cancel with `cancel_request(request)`.
+	 */
+	lspSourceDefinition: (request: RequestId, doc: DocId, pos: Pos) => typedError<Location[], IdeError>(__TAURI_INVOKE("lsp_source_definition", { request, doc, pos })),
 	/**  Stops a language server; it starts again when a file it serves is opened. */
 	lspStop: (server: ServerId) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_stop", { server })),
 	/**
@@ -1266,6 +1363,8 @@ export const commands = {
 	openProject: (path: string) => typedError<ProjectInfo, IdeError>(__TAURI_INVOKE("open_project", { path })),
 	/**  Files and folders that continue `prefix`, a path being typed in `from`. */
 	pathCompletions: (from: IpcPath, prefix: string) => typedError<PathCompletion[], IdeError>(__TAURI_INVOKE("path_completions", { from, prefix })),
+	/**  Laravel and Symfony route sources for the request-path index of Search Everywhere. */
+	phpRouteSources: () => typedError<RouteSource[], IdeError>(__TAURI_INVOKE("php_route_sources")),
 	/**  Deletes figures the Plots tool window dropped; only figures in this project's plots folder. */
 	plotsDelete: (paths: string[]) => typedError<null, IdeError>(__TAURI_INVOKE("plots_delete", { paths })),
 	/**  An activation event from the UI: `kind` is `language`, `file` (project-relative path) or `view`. */
@@ -1447,6 +1546,13 @@ export const commands = {
 	pluginStatusItems: () => __TAURI_INVOKE<PluginStatusItem[]>("plugin_status_items"),
 	/**  Routes this window's plugin events to `on_event` (replaces an earlier subscription). */
 	pluginSubscribe: (onEvent: Channel<PluginEvent>) => __TAURI_INVOKE<void>("plugin_subscribe", { onEvent }),
+	/**  Languages that have a syntax-decoration provider. Does not load plugin code. */
+	pluginSyntaxDecorationLanguages: () => __TAURI_INVOKE<string[]>("plugin_syntax_decoration_languages"),
+	/**
+	 *  Foreground marks for one open document. An unknown document, a document the
+	 *  window does not have, or an invalid snapshot answers with no marks.
+	 */
+	pluginSyntaxDecorations: (request: RequestId, doc: DocId, ranges: Range[], nodes: SyntaxNodeSnapshot[], epoch: number) => typedError<SyntaxDecorationBatch, IdeError>(__TAURI_INVOKE("plugin_syntax_decorations", { request, doc, ranges, nodes, epoch })),
 	/**  Marks a keyed tab closed before ending its process. */
 	pluginTerminalSessionClose: (operation: string) => typedError<null, IdeError>(__TAURI_INVOKE("plugin_terminal_session_close", { operation })),
 	/**  Starts only the pinned command recorded for this window's terminal operation. */
@@ -1538,6 +1644,11 @@ export const commands = {
 	pythonRouteSources: () => typedError<RouteSource[], IdeError>(__TAURI_INVOKE("python_route_sources")),
 	/**  Recently opened files, most recent first (⌘E). */
 	recentFiles: () => typedError<IpcPath[], IdeError>(__TAURI_INVOKE("recent_files")),
+	/**
+	 *  Import Recent Projects from JetBrains IDE: merges the recent projects and project groups of the IDE
+	 *  whose settings folder is `path` (nothing when it has none); `dry_run` only counts them.
+	 */
+	recentImportJetbrains: (path: string, dryRun: boolean) => typedError<JetBrainsRecentImport, IdeError>(__TAURI_INVOKE("recent_import_jetbrains", { path, dryRun })),
 	/**  The welcome screen's project groups. */
 	recentProjectGroups: () => __TAURI_INVOKE<RecentProjectGroup[]>("recent_project_groups"),
 	recentProjects: () => __TAURI_INVOKE<RecentProject[]>("recent_projects"),
@@ -1572,6 +1683,16 @@ export const commands = {
 	/**  The remote session of this window (a settings window: its parent's), if any. */
 	remoteCurrent: () => __TAURI_INVOKE<RemoteSession | null>("remote_current"),
 	remoteDelete: (connection: FsConnection, path: string) => typedError<null, IdeError>(__TAURI_INVOKE("remote_delete", { connection, path })),
+	/**
+	 *  Compares `hostRequirements` (`cpus`, `memory`, `storage`) in a local folder's `devcontainer.json`
+	 *  with this machine and the local Docker VM before building or starting the container.
+	 */
+	remoteDevcontainerCheckRequirements: (folder: string, config: string) => typedError<HostRequirementsCheck, IdeError>(__TAURI_INVOKE("remote_devcontainer_check_requirements", { folder, config })),
+	/**
+	 *  Live limits, `docker stats` usage, configured limits and OOM state for a dev container window.
+	 *  Runs on the desktop where the local Docker daemon lives; returns `None` for SSH / WSL windows.
+	 */
+	remoteDevcontainerResources: () => typedError<DevContainerResourceStatus | null, IdeError>(__TAURI_INVOKE("remote_devcontainer_resources")),
 	remoteDisconnect: () => __TAURI_INVOKE<void>("remote_disconnect"),
 	remoteDownloadInto: (connection: FsConnection, paths: string[], target: IpcPath, request: RequestId) => typedError<TransferReport, IdeError>(__TAURI_INVOKE("remote_download_into", { connection, paths, target, request })),
 	/**
@@ -1700,9 +1821,12 @@ export const commands = {
 	 */
 	runTestReports: (module: string | null, sinceMs: number | null, run: RunId | null) => typedError<TestCaseReport[], IdeError>(__TAURI_INVOKE("run_test_reports", { module, sinceMs, run })),
 	runTomcatArtifacts: () => typedError<WebArtifact[], IdeError>(__TAURI_INVOKE("run_tomcat_artifacts")),
-	runTomcatBuild: (config: RunConfig) => typedError<RunConfig | null, IdeError>(__TAURI_INVOKE("run_tomcat_build", { config })),
+	runTomcatBuild: (config: RunConfig, request: RequestId, onEvent: Channel<BuildEvent>, forceFull: boolean | null) => typedError<RunConfig | null, IdeError>(__TAURI_INVOKE("run_tomcat_build", { config, request, onEvent, forceFull })),
+	runTomcatDeploymentAction: (config: RunConfig, deploymentIndex: number, action: string) => typedError<TomcatDeploymentInfo, IdeError>(__TAURI_INVOKE("run_tomcat_deployment_action", { config, deploymentIndex, action })),
+	runTomcatDeployments: (config: RunConfig) => typedError<TomcatDeploymentInfo[], IdeError>(__TAURI_INVOKE("run_tomcat_deployments", { config })),
 	runTomcatHome: (home: string) => typedError<TomcatHome, IdeError>(__TAURI_INVOKE("run_tomcat_home", { home })),
 	runTomcatInstallations: () => typedError<TomcatInstallation[], IdeError>(__TAURI_INVOKE("run_tomcat_installations")),
+	runTomcatLog: (config: RunConfig, logKind: string, currentFile: string | null, offset: number) => typedError<TomcatLogChunk, IdeError>(__TAURI_INVOKE("run_tomcat_log", { config, logKind, currentFile, offset })),
 	runTomcatSync: (config: RunConfig, module: string, classPaths: string[], resourcesOnly: boolean) => typedError<boolean, IdeError>(__TAURI_INVOKE("run_tomcat_sync", { config, module, classPaths, resourcesOnly })),
 	runTomcatUpdate: (config: RunConfig, mode: string) => typedError<null, IdeError>(__TAURI_INVOKE("run_tomcat_update", { config, mode })),
 	/**  Temporary configurations as they are kept between sessions: without what settings derived. */
@@ -1731,7 +1855,10 @@ export const commands = {
 	 */
 	scaffoldTargetTaken: (location: string, name: string) => typedError<boolean, IdeError>(__TAURI_INVOKE("scaffold_target_taken", { location, name })),
 	scopeFiles: (pattern: string, limit: number) => typedError<ScopeFiles, IdeError>(__TAURI_INVOKE("scope_files", { pattern, limit })),
-	/**  The project interpreter when it is a Docker or Compose run target's, with its snapshot. */
+	/**
+	 *  The project interpreter when it is a Docker or Compose run target's, with its snapshot.
+	 *  Off the calling thread: a WSL interpreter's packages are read over `\\wsl.localhost`.
+	 */
 	sdkContainerPython: () => typedError<ContainerPython | null, IdeError>(__TAURI_INVOKE("sdk_container_python")),
 	/**  Copies the container's Python libraries again (after the image changed). */
 	sdkContainerPythonRefresh: () => typedError<ContainerPython | null, IdeError>(__TAURI_INVOKE("sdk_container_python_refresh")),
@@ -1739,12 +1866,19 @@ export const commands = {
 	sdkDetect: (kind: SdkKind) => typedError<Sdk[], IdeError>(__TAURI_INVOKE("sdk_detect", { kind })),
 	/**
 	 *  `flutter --version --machine` of the Flutter SDK at `path`, or of the `flutter` on the
-	 *  search path when `path` is empty; `None` when there is no Flutter SDK.
+	 *  search path when `path` is empty; `None` when there is no Flutter SDK. Also from Settings on
+	 *  the Welcome screen, as the SDK list.
 	 */
 	sdkFlutterAt: (path: string) => typedError<FlutterVersion | null, IdeError>(__TAURI_INVOKE("sdk_flutter_at", { path })),
-	/**  The JDK whose home is `path`, as the SDK list shows it; `None` when it is no JDK home. */
+	/**
+	 *  The JDK whose home is `path`, as the SDK list shows it; `None` when it is no JDK home. SDKs
+	 *  are IDE-wide, so Add JDK from Disk works from the Welcome screen as well (#7361).
+	 */
 	sdkJdkAt: (path: string) => typedError<Sdk | null, IdeError>(__TAURI_INVOKE("sdk_jdk_at", { path })),
-	/**  Looks up `names` (bare command names): `node_modules/.bin` above `near`, then the search path. */
+	/**
+	 *  Looks up `names` (bare command names): `node_modules/.bin` above `near`, then the search path.
+	 *  Also from Settings on the Welcome screen (the PHP interpreter).
+	 */
 	sdkLocateTools: (names: string[], near: string | null) => typedError<LocatedTools, IdeError>(__TAURI_INVOKE("sdk_locate_tools", { names, near })),
 	/**  The Composer project `path` belongs to, when its dependencies need `composer install`. */
 	sdkPhpComposerInstall: (path: string) => typedError<ComposerInstallState | null, IdeError>(__TAURI_INVOKE("sdk_php_composer_install", { path })),
@@ -1754,7 +1888,7 @@ export const commands = {
 	sdkPhpLanguageLevel: (path: string) => typedError<PhpLanguageLevels, IdeError>(__TAURI_INVOKE("sdk_php_language_level", { path })),
 	/**
 	 *  The version of the PHP interpreter `php` and of the Xdebug it loads, run in `cwd` (default: the
-	 *  project root).
+	 *  project root). Also from Settings on the Welcome screen.
 	 */
 	sdkPhpXdebug: (php: string, cwd: string | null) => typedError<PhpXdebug, IdeError>(__TAURI_INVOKE("sdk_php_xdebug", { php, cwd })),
 	/**
@@ -1791,6 +1925,11 @@ export const commands = {
 	 *  (`None`: it is used). The folders may not be saved yet.
 	 */
 	sdkPythonUserPathProblems: (paths: string[]) => typedError<(UserPathProblem | null)[], IdeError>(__TAURI_INVOKE("sdk_python_user_path_problems", { paths })),
+	/**
+	 *  The Pythons found in a WSL distribution, for Add Python Interpreter: the ones on its
+	 *  `PATH`, in `/usr/bin` and `/usr/local/bin`, pyenv's, and the project's virtualenv. Empty off Windows.
+	 */
+	sdkWslPythons: (distro: string) => typedError<string[], IdeError>(__TAURI_INVOKE("sdk_wsl_pythons", { distro })),
 	/**
 	 *  Find in Files. Results stream through `on_event`; ends with `Done`.
 	 *  Cancel with `cancel_request(request)`.
@@ -1895,6 +2034,48 @@ export const commands = {
 	structuralSearch: (request: RequestId, scope: SearchScope, query: StructuralQuery, onEvent: Channel<StructuralEvent>) => typedError<null, IdeError>(__TAURI_INVOKE("structural_search", { request, scope, query, onEvent })),
 	/**  Checks a structural search template (and language) while the user types. */
 	structuralValidate: (query: StructuralQuery) => typedError<null, IdeError>(__TAURI_INVOKE("structural_validate", { query })),
+	/**
+	 *  The conflicts dialog's Accept Deletion on a tree conflict whose incoming change deleted
+	 *  `path`: the conflict is resolved and the local item removed.
+	 */
+	svnAcceptIncomingDelete: (path: string) => typedError<null, IdeError>(__TAURI_INVOKE("svn_accept_incoming_delete", { path })),
+	/**
+	 *  Get from Version Control › Subversion: `svn checkout` of `url` into `dest`, with the
+	 *  window's project settings when it has a project, the global ones otherwise. svn's progress
+	 *  lines go to `on_output`; `cancel_request(request)` stops it (as Git's clone).
+	 */
+	svnCheckout: (request: RequestId, url: string, dest: string, onOutput: Channel<string>) => typedError<null, IdeError>(__TAURI_INVOKE("svn_checkout", { request, url, dest, onOutput })),
+	/**
+	 *  VCS › Subversion › Cleanup: finishes or undoes an interrupted operation and
+	 *  releases the working copy's lock.
+	 */
+	svnCleanup: (repo: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("svn_cleanup", { repo })),
+	/**  VCS › Subversion › Merge From… (Select Revisions): unmerged revisions on `source_url`. */
+	svnEligibleRevisions: (repo: string | null, sourceUrl: string, limit: number | null, beforeRevision: number | null, request: RequestId) => typedError<SvnEligibleRevisionsPage, IdeError>(__TAURI_INVOKE("svn_eligible_revisions", { repo, sourceUrl, limit, beforeRevision, request })),
+	/**  VCS › Subversion › Lock: `svn lock` with a comment; `steal` takes a lock someone else holds. */
+	svnLock: (paths: string[], comment: string, steal: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("svn_lock", { paths, comment, steal })),
+	/**  VCS › Subversion › Merge From…: runs `svn merge` with streaming output. */
+	svnMerge: (repo: string | null, request: RequestId, options: SvnMergeOptions, onOutput: Channel<string>) => typedError<SvnMergeResult, IdeError>(__TAURI_INVOKE("svn_merge", { repo, request, options, onOutput })),
+	/**  VCS › Subversion › Merge From…: candidate branch URLs preserving any subtree subpath. */
+	svnMergeSources: (repo: string | null) => typedError<SvnMergeSource[], IdeError>(__TAURI_INVOKE("svn_merge_sources", { repo })),
+	/**  VCS › Subversion › Properties: the properties of a file or folder. */
+	svnProperties: (path: string) => typedError<SvnProperty[], IdeError>(__TAURI_INVOKE("svn_properties", { path })),
+	/**  VCS › Subversion › Relocate: the same repository at a new URL (another host or scheme). */
+	svnRelocate: (repo: string | null, url: string) => typedError<null, IdeError>(__TAURI_INVOKE("svn_relocate", { repo, url })),
+	/**  Reads a changed path at a fixed revision without requiring a checkout of that path. */
+	svnRepositoryFileAt: (repo: string, path: string, revision: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("svn_repository_file_at", { repo, path, revision })),
+	svnRepositoryInfo: (repo: string | null) => typedError<SvnRepositoryInfo, IdeError>(__TAURI_INVOKE("svn_repository_info", { repo })),
+	/**  Subversion Log › Reverse Merge Revision (`svn merge -c -REV`). */
+	svnRevertRevision: (repo: string | null, request: RequestId, revision: number, onOutput: Channel<string>) => typedError<SvnMergeResult, IdeError>(__TAURI_INVOKE("svn_revert_revision", { repo, request, revision, onOutput })),
+	/**  Sets property `name` of `path`, or deletes it when `value` is `None`. */
+	svnSetProperty: (path: string, name: string, value: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("svn_set_property", { path, name, value })),
+	/**  VCS › Subversion › Unlock; `force` breaks a lock this working copy does not hold. */
+	svnUnlock: (paths: string[], force: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("svn_unlock", { paths, force })),
+	/**
+	 *  Settings › Subversion › Test. Auto-detection runs anywhere; a path of the user's or the
+	 *  project's choosing runs only in a trusted project (as Git's Test does).
+	 */
+	svnVersion: (executable: string) => typedError<SvnVersion, IdeError>(__TAURI_INVOKE("svn_version", { executable })),
 	/**  `ERROR` / `MISSING` nodes (e.g. a missing `;`) in document order. */
 	syntaxErrors: (doc: DocId, request: RequestId | null) => typedError<SyntaxErrors, IdeError>(__TAURI_INVOKE("syntax_errors", { doc, request })),
 	/**
@@ -1962,6 +2143,13 @@ export const commands = {
 	termStoreImage: (id: TerminalId, data: IpcBytes, mime: string) => typedError<string, IdeError>(__TAURI_INVOKE("term_store_image", { id, data, mime })),
 	termWrite: (id: TerminalId, data: string) => typedError<null, IdeError>(__TAURI_INVOKE("term_write", { id, data })),
 	/**
+	 *  Settings › Toolchains: which executable each tool of `toolchain` resolves to, and its version.
+	 *  Only `--version` runs; the settings are IDE-wide, so no project needs to be trusted.
+	 */
+	toolchainCheck: (toolchain: Toolchain) => typedError<{ [key in string]: ToolCheck }, IdeError>(__TAURI_INVOKE("toolchain_check", { toolchain })),
+	/**  Settings › Toolchains: a toolchain for each MinGW / MSYS2 install found (Windows). */
+	toolchainsDetect: () => typedError<Toolchain[], IdeError>(__TAURI_INVOKE("toolchains_detect")),
+	/**
 	 *  Installs (or reinstalls) a tool into `<app-data>/tools`, streaming output through
 	 *  `on_event`. Cancel with `cancel_request(request)`.
 	 */
@@ -1982,6 +2170,17 @@ export const commands = {
 	vcsApplyMappedPatch: (repo: string | null, base: string | null, patch: string, paths: string[] | null, mappings: PatchPathMapping[]) => typedError<ProjectPatchOutcome, IdeError>(__TAURI_INVOKE("vcs_apply_mapped_patch", { repo, base, patch, paths, mappings })),
 	vcsApplyPatch: (repo: string | null, patch: string, paths: string[] | null) => typedError<ApplyOutcome, IdeError>(__TAURI_INVOKE("vcs_apply_patch", { repo, patch, paths })),
 	vcsApplyProjectPatch: (base: string, patch: string, paths: string[] | null) => typedError<ProjectPatchOutcome, IdeError>(__TAURI_INVOKE("vcs_apply_project_patch", { base, patch, paths })),
+	/**  Creates a changelist of the working copy at `repo`; returns its id. */
+	vcsBackendChangelistCreate: (repo: string | null, name: string, comment: string) => typedError<string, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_create", { repo, name, comment })),
+	vcsBackendChangelistDelete: (repo: string | null, id: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_delete", { repo, id })),
+	vcsBackendChangelistEdit: (repo: string | null, id: string, name: string, comment: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_edit", { repo, id, name, comment })),
+	/**  Moves `paths` to changelist `id` of the working copy each belongs to. */
+	vcsBackendChangelistMove: (paths: string[], id: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_move", { paths, id })),
+	/**
+	 *  The changelists the non-Git working copy at `repo` keeps itself; `None` when the root
+	 *  (Git) leaves them to the IDE's lists ([`vcs_changelists_load`]).
+	 */
+	vcsBackendChangelists: (repo: string | null) => typedError<BackendChangelist[] | null, IdeError>(__TAURI_INVOKE("vcs_backend_changelists", { repo })),
 	vcsBlame: (path: string, text: string | null, revision: string | null) => typedError<BlameLine[], IdeError>(__TAURI_INVOKE("vcs_blame", { path, text, revision })),
 	/**
 	 *  History for Selection: commits that changed `lines` (0-based, inclusive) of `path`'s
@@ -2008,6 +2207,11 @@ export const commands = {
 	vcsClone: (request: RequestId, url: string, dest: string, depth: number | null, onOutput: Channel<string>) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_clone", { request, url, dest, depth, onOutput })),
 	vcsCommit: (repo: string | null, message: string, options: CommitOptions) => typedError<string, IdeError>(__TAURI_INVOKE("vcs_commit", { repo, message, options })),
 	vcsCommitCrlfPaths: (repo: string, paths: string[], options: CommitOptions, request: RequestId) => typedError<IpcPath[], IdeError>(__TAURI_INVOKE("vcs_commit_crlf_paths", { repo, paths, options, request })),
+	/**
+	 *  What `commit` did to one file (`path`, relative to the repository), without listing the
+	 *  commit's other changes; `None` when it left the file as it was.
+	 */
+	vcsCommitFileChange: (repo: string | null, commit: string, path: string) => typedError<ChangedFile | null, IdeError>(__TAURI_INVOKE("vcs_commit_file_change", { repo, commit, path })),
 	vcsCommitFiles: (repo: string | null, commit: string) => typedError<ChangedFile[], IdeError>(__TAURI_INVOKE("vcs_commit_files", { repo, commit })),
 	vcsCommitLargeFiles: (repo: string, paths: string[], options: CommitOptions, limit: number, request: RequestId) => typedError<LargeCommitFile[], IdeError>(__TAURI_INVOKE("vcs_commit_large_files", { repo, paths, options, limit, request })),
 	/**  Chooses the source branch and configured destination for a single Git Log commit. */
@@ -2020,6 +2224,11 @@ export const commands = {
 	/**  `git config --get <key>` in the project repository; `None` when unset. */
 	vcsConfigGet: (repo: string | null, key: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("vcs_config_get", { repo, key })),
 	vcsConfigGetBool: (repo: string | null, key: string) => typedError<boolean | null, IdeError>(__TAURI_INVOKE("vcs_config_get_bool", { repo, key })),
+	/**
+	 *  The conflicts of `path` the merge editor does not show (property and tree conflicts of
+	 *  a Subversion working copy); none for a Git repository.
+	 */
+	vcsConflictDetails: (path: string) => typedError<ConflictDetail[], IdeError>(__TAURI_INVOKE("vcs_conflict_details", { path })),
 	/**  The user's side is `ours` (sides swapped during a rebase, as in IDEA). */
 	vcsConflictVersions: (path: string) => typedError<MergeVersions, IdeError>(__TAURI_INVOKE("vcs_conflict_versions", { path })),
 	/**  New Branch: creates `name` at `start` (HEAD when absent), optionally checking it out. */
@@ -2137,6 +2346,11 @@ export const commands = {
 	vcsLogDetailsBatch: (repo: string | null, revisions: string[], request: RequestId) => typedError<LogDetails[], IdeError>(__TAURI_INVOKE("vcs_log_details_batch", { repo, revisions, request })),
 	vcsLogRefs: (repo: string | null) => typedError<{ [key in string]: string }, IdeError>(__TAURI_INVOKE("vcs_log_refs", { repo })),
 	vcsLogUsers: (repo: string | null) => typedError<string[], IdeError>(__TAURI_INVOKE("vcs_log_users", { repo })),
+	/**
+	 *  Marks the conflicts of `paths` resolved with the files as they are (the merge editor
+	 *  saved its result): `git add`, `svn resolve --accept working`.
+	 */
+	vcsMarkResolved: (paths: string[]) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_mark_resolved", { paths })),
 	vcsMerge: (repo: string | null, branch: string, shelfBatch: string | null, smart: boolean) => typedError<MergeOutcome, IdeError>(__TAURI_INVOKE("vcs_merge", { repo, branch, shelfBatch, smart })),
 	vcsMergeAffectedFiles: (repositories: IpcPath[], branch: string) => typedError<([IpcPath, string[]])[], IdeError>(__TAURI_INVOKE("vcs_merge_affected_files", { repositories, branch })),
 	/**  The best common ancestor of `a` and `b` (`git merge-base`), if any. */
@@ -2426,8 +2640,13 @@ export const commands = {
 	 */
 	wslResolve: (path: string) => __TAURI_INVOKE<RemoteLaunch | null>("wsl_resolve", { path }),
 	/**
-	 *  Writes the BSP config at the project root with `tool`, then restarts the project's
-	 *  sourcekit-lsp so it reads it.
+	 *  The active Xcode's app icon as a PNG `data:` URL (macOS), for the New Project wizard's Xcode
+	 *  Project entry; `None` without Xcode or elsewhere, and the wizard draws its own glyph.
+	 */
+	xcodeAppIcon: () => __TAURI_INVOKE<string | null>("xcode_app_icon"),
+	/**
+	 *  Writes the BSP config at the project root with `tool`, adds it to `.git/info/exclude`
+	 *  ([`exclude_from_git`]), then restarts the project's sourcekit-lsp so it reads it.
 	 */
 	xcodeBspGenerate: (tool: string, container: string) => typedError<null, IdeError>(__TAURI_INVOKE("xcode_bsp_generate", { tool, container })),
 	/**
@@ -2450,6 +2669,14 @@ export const commands = {
 	 *  `None` when they are in none, or it picks them up itself.
 	 */
 	xcodeFileSync: (created: string[], removed: string[]) => typedError<XcodeFileSync | null, IdeError>(__TAURI_INVOKE("xcode_file_sync", { created, removed })),
+	/**
+	 *  Builds what Run builds (its first configuration, for its destination) at low priority
+	 *  (`taskpolicy -c utility`), when the project's xcode-build-server config has no build log to
+	 *  read yet: until then sourcekit-lsp has no compiler arguments, so types from other targets and
+	 *  packages don't resolve. A cancellable background task; it backs off while Xcode uses the build
+	 *  folder. Run later builds incrementally on top of it.
+	 */
+	xcodeIndexBuild: () => typedError<XcodeIndexBuild, IdeError>(__TAURI_INVOKE("xcode_index_build")),
 };
 
 /* Types */
@@ -2526,6 +2753,81 @@ export type AgentAutoMemoryStatus = {
 	supportsReset: boolean,
 };
 
+/**  Persistent automation definition owned by `ide-host`. */
+export type AgentAutomation = {
+	id: string,
+	name: string,
+	enabled: boolean,
+	prompt: AgentPrompt,
+	workspace: AutomationWorkspace,
+	continuity: AutomationContinuity,
+	lastTaskId?: string | null,
+	provider: string,
+	config?: AgentConfigChoice[],
+	permissions?: AutomationPermissionMode,
+	mcpOverrides?: { [key in string]: boolean },
+	skillOverrides?: { [key in string]: AgentSkillMode },
+	memoryOverrides?: AgentMemoryOverrides | null,
+	trigger: AutomationTrigger,
+	/**
+	 *  When `true`, runs of this automation may call the `schedule_next_run` MCP tool to set
+	 *  their own next firing time and prompt without interactive human confirmation.
+	 */
+	allowAgentSchedule?: boolean,
+	misfirePolicy?: AutomationMisfirePolicy | null,
+	disableAfterMs?: number | null,
+	maxRuns?: number | null,
+	nextRunMs?: number | null,
+	/**
+	 *  Pending one-time firing timestamp scheduled by the agent via `schedule_next_run`.
+	 *  Consumed on the next firing without altering [`Self::trigger`].
+	 */
+	nextRunOverrideMs?: number | null,
+	/**
+	 *  Pending one-time prompt instructions scheduled by the agent via `schedule_next_run`.
+	 *  Consumed on the next firing without altering [`Self::prompt`].
+	 */
+	nextPromptOverride?: string | null,
+	pausedReason?: string | null,
+	runCount?: number,
+	unreadRuns?: number,
+	createdMs: number | null,
+	updatedMs: number | null,
+};
+
+/**  Agent automation and headless scheduler settings (`[agents.automations]`). */
+export type AgentAutomationSettings = {
+	/**
+	 *  Automatically register the headless login/boot scheduler service while at least one
+	 *  automation is enabled, and unregister it when none remain enabled.
+	 */
+	autoStartService?: boolean,
+	/**
+	 *  Keep the local OpenIDEA host alive in the background when windows close while local
+	 *  automations are enabled.
+	 */
+	keepAliveInBackground?: boolean,
+	/**  Prevent system idle sleep while an automated turn is running. */
+	preventSleep?: AutomationPreventSleep,
+	/**  Default policy for scheduled occurrences missed during sleep, offline downtime, or reboot. */
+	misfirePolicy?: AutomationMisfirePolicy,
+	/**
+	 *  Keep `openidea-server --daemon` alive across disconnects while the remote host has
+	 *  enabled scheduled automations.
+	 */
+	keepRemoteDaemonAlive?: boolean,
+	/**
+	 *  Automatically remove temporary automation worktrees when a run finishes with zero diff
+	 *  and zero commits.
+	 */
+	autoCleanWorktrees?: boolean,
+	/**
+	 *  Maximum retained non-clean automation worktrees per automation before pruning oldest
+	 *  finished ones.
+	 */
+	maxDirtyWorktrees?: number,
+};
+
 /**  A task the agent runs in the background while the conversation goes on. */
 export type AgentBackgroundTask = {
 	id: string,
@@ -2590,6 +2892,8 @@ export type AgentChangesView =
 "group" | 
 /**  What the last turn changed, against the checkout as that turn started. */
 "lastTurn";
+
+export type AgentCliInstallResult = { status: "installed" } | { status: "nodeRequired" } | { status: "error"; code: string };
 
 export type AgentCliOffer = {
 	current: string,
@@ -2716,7 +3020,9 @@ doneMs?: number | null;
 /**  Sent into a running turn rather than starting one. */
 steered?: boolean; 
 /**  Set when this turn was started automatically or via 1-click Resume to recover an interrupted turn. */
-recovery?: InterruptionReason | null } | { type: "agent"; text: string } | 
+recovery?: InterruptionReason | null; 
+/**  One-based automatic retry number for this continuation. */
+retryAttempt?: number | null } | { type: "agent"; text: string } | 
 /**  A question that can be answered while the agent keeps working, or after the turn ends. */
 { type: "question"; id: string; title: string; questions: AgentQuestion[]; 
 /**  The submitted answers, or `Skipped`; `None` while unanswered. */
@@ -2835,6 +3141,8 @@ export type AgentImage = {
 	/**  Base64, without a `data:` prefix. */
 	data: string,
 	name: string | null,
+	/**  The `[Image #n]` label in the prompt text for an inline attachment. */
+	inlineNumber?: number | null,
 };
 
 /**  Recovery metadata recorded when an active turn was interrupted before finishing. */
@@ -2858,6 +3166,43 @@ export type AgentLimit = {
 
 /**  Output and completion of an interactive sign-in PTY started by the IDE. */
 export type AgentLoginEvent = { type: "output"; data: string } | { type: "exited"; code: number | null };
+
+/**  Result of browsing a marketplace (`owner/repo`, local marketplace path, or direct plugin repo). */
+export type AgentMarketplaceBrowseResult = {
+	source: string,
+	marketplaceName: string,
+	owner?: string | null,
+	repo?: string | null,
+	gitRef?: string | null,
+	treeSha?: string | null,
+	candidates: AgentMarketplaceCandidate[],
+};
+
+/**  One installable plugin entry listed inside a marketplace or repository. */
+export type AgentMarketplaceCandidate = {
+	name: string,
+	displayName: string,
+	version?: string | null,
+	description: string,
+	author?: string | null,
+	marketplace?: string | null,
+	/**  Source spec to pass to preview (`"owner/repo[/subpath][@ref]"` or local directory path). */
+	sourceSpec: string,
+	subpath: string,
+	keywords?: string[],
+	alreadyInstalledUser: boolean,
+	alreadyInstalledWorkspace: boolean,
+};
+
+/**  Summary of a configured or repository-discovered plugin marketplace. */
+export type AgentMarketplaceInfo = {
+	id: string,
+	name: string,
+	source: string,
+	scope: McpScope,
+	/**  True when discovered from a harness-native marketplace/configuration file. */
+	discovered: boolean,
+};
 
 /**  An MCP server passed to coding agents in `session/new`, `session/load` and `session/fork`. */
 export type AgentMcpServer = {
@@ -2919,6 +3264,10 @@ export type AgentMemoryEntry = {
 	writable: boolean,
 	valid: boolean,
 	warnings?: string[],
+	/**  Parent agent plugin ID when this rule/instruction is live-projected from an enabled agent plugin bundle. */
+	pluginId?: string | null,
+	/**  Display name of the parent agent plugin. */
+	pluginName?: string | null,
 };
 
 /**  One memory or instruction entry's policy in Settings › Agents › Memory. */
@@ -3037,6 +3386,188 @@ export type AgentPlanItem = {
 	status: string,
 };
 
+/**  One discovered agent plugin bundle on disk (or built-in). */
+export type AgentPlugin = {
+	id: string,
+	name: string,
+	displayName: string,
+	version?: string | null,
+	description: string,
+	author?: string | null,
+	homepage?: string | null,
+	repository?: string | null,
+	license?: string | null,
+	marketplace?: string | null,
+	source: AgentPluginSource,
+	/**
+	 *  Scope this bundle is installed in. Native plugin folders and enablement config are
+	 *  resolved relative to this scope.
+	 */
+	scope: McpScope,
+	/**  Workspace whose native configuration owns this row's enablement (workspace scope only). */
+	workspaceRoot?: IpcPath | null,
+	alsoIn?: AgentPluginSource[],
+	formats: AgentPluginFormat[],
+	rootPath: IpcPath,
+	manifestPath?: IpcPath | null,
+	readmePath?: IpcPath | null,
+	defaultEnabled: boolean,
+	approxTokens: number,
+	capabilities: AgentPluginCapabilities,
+	configFields?: AgentPluginConfigField[],
+	valid: boolean,
+	warnings?: string[],
+};
+
+/**  Summary of components and executable capabilities bundled inside an agent plugin. */
+export type AgentPluginCapabilities = {
+	skillCount: number,
+	skillNames?: string[],
+	mcpCount: number,
+	mcpNames?: string[],
+	ruleCount: number,
+	subagentCount: number,
+	commandCount: number,
+	hookFiles?: string[],
+	stdioCommands?: string[],
+	hasLsp?: boolean,
+	hasCanvasOrApp?: boolean,
+	/**  Harnesses that have native non-portable components (hooks, subagents, canvases/apps, LSP) in this bundle. */
+	nativeHarnesses?: string[],
+	/**  Deterministic BLAKE3 hex digest of executable capabilities (`stdio_commands` + `hook_files` contents). */
+	capabilityHash?: string | null,
+	requiresConsent?: boolean,
+};
+
+/**  Full catalog returned to Settings › Agents › Plugins. */
+export type AgentPluginCatalog = {
+	plugins: AgentPluginState[],
+	marketplaces: AgentMarketplaceInfo[],
+	projectedSkills: number,
+	projectedMcpServers: number,
+	projectedRules: number,
+};
+
+/**  One configurable option declared by an agent plugin (`userConfig`, `variables`, or Gemini `settings`). */
+export type AgentPluginConfigField = {
+	key: string,
+	title: string,
+	description?: string,
+	kind: AgentPluginConfigFieldKind,
+	defaultValue?: string | null,
+	required?: boolean,
+	envVar?: string | null,
+	/**  Current non-sensitive value (always empty when `kind == Secret`). */
+	value?: string,
+	/**  True when a secret is stored in OS Keychain for this field. */
+	hasSecret?: boolean,
+};
+
+/**  Data type of a plugin `userConfig` / `variables` / `settings` option. */
+export type AgentPluginConfigFieldKind = "string" | "number" | "boolean" | "secret";
+
+/**
+ *  One agent plugin bundle's policy in Settings › Agents › Plugins
+ *  (`[agents.plugins.entries."<harness>:<plugin>@<marketplace>"]`).
+ */
+export type AgentPluginEntryPolicy = {
+	/**  Non-sensitive `userConfig` / `variables` key-value pairs; sensitive values live in OS Keychain. */
+	config?: { [key in string]: string },
+};
+
+/**  Manifest format(s) recognized inside an agent plugin directory. */
+export type AgentPluginFormat = 
+/**  Vendor-neutral Agent Plugins 1.0 / 1.1 (`plugin.json` with `$schema`). */
+"agentPluginsV1" | 
+/**  `.openidea/plugin.json`. */
+"openIdea" | 
+/**  `.claude-plugin/plugin.json`. */
+"claude" | 
+/**  `.plugin/plugin.json`, `.github/plugin/plugin.json`, or legacy root `plugin.json`. */
+"copilot" | 
+/**  `.codex-plugin/plugin.json`. */
+"codex" | 
+/**  `gemini-extension.json`. */
+"geminiExtension";
+
+/**  Whether a previewed plugin can be installed for one harness, and where it is already installed. */
+export type AgentPluginInstallTarget = {
+	harness: string,
+	supported: boolean,
+	/**  Why the harness cannot install this plugin. */
+	reason?: string | null,
+	/**  Whether this harness can enable the plugin for just one workspace. */
+	workspaceSupported: boolean,
+	/**  This harness already records the plugin for the user / for the current workspace. */
+	installedUser: boolean,
+	installedWorkspace: boolean,
+	/**  The harness store already holds this plugin version's folder, so installing replaces it. */
+	overwriteRequired: boolean,
+};
+
+/**  Which policy layer decided an [`AgentPluginState::enabled`] status. */
+export type AgentPluginOrigin = 
+/**  Native harness configuration owns the enabled state. */
+"none" | 
+/**  Locked `Off` because the workspace is untrusted. */
+"trust" | 
+/**  Locked `Off` until executable capabilities (stdio MCP / lifecycle hooks) are approved. */
+"consent";
+
+/**  Security and capability preview of an agent plugin bundle before installation. */
+export type AgentPluginPreview = {
+	/**  `"github"` or `"local"`. */
+	sourceKind: string,
+	owner?: string | null,
+	repo?: string | null,
+	gitRef?: string | null,
+	treeSha?: string | null,
+	/**  Pinned commit SHA from preview when `source_kind == "github"`. */
+	commitSha?: string | null,
+	subpath?: string,
+	localPath?: string | null,
+	marketplace?: string | null,
+	marketplaceSource?: string | null,
+	name: string,
+	displayName: string,
+	version?: string | null,
+	description: string,
+	formats: AgentPluginFormat[],
+	capabilities: AgentPluginCapabilities,
+	files: RemoteSkillFile[],
+	scanWarnings: SkillScanWarning[],
+	/**  Per-harness install eligibility and existing installs for this plugin and marketplace. */
+	targets: AgentPluginInstallTarget[],
+};
+
+/**  Agent plugin bundle settings (`[agents.plugins]`). */
+export type AgentPluginSettings = {
+	/**  Registered plugin marketplaces (`owner/repo[#ref]`, GitHub URL, or local directory/manifest path). */
+	marketplaces?: string[],
+	/**  Per-plugin non-sensitive native option hints, keyed by `<harness>:<plugin>@<marketplace>`. */
+	entries?: { [key in string]: AgentPluginEntryPolicy },
+};
+
+/**  Which workspace, user, or CLI store an agent plugin bundle was discovered in. */
+export type AgentPluginSource = 
+/**  `~/.copilot/installed-plugins/{<marketplace>,_direct}/*`. */
+"copilotUser" | 
+/**  `~/.claude/plugins/installed_plugins.json` & `~/.claude/plugins/cache/*`. */
+"claudeUser" | 
+/**  `~/.codex/plugins/cache/*`. */
+"codexUser" | 
+/**  `~/.gemini/extensions/*`. */
+"geminiUser";
+
+/**  Resolved agent plugin state paired with its policy origin and consent status. */
+export type AgentPluginState = {
+	plugin: AgentPlugin,
+	enabled: boolean,
+	origin: AgentPluginOrigin,
+	/**  True when executable stdio MCP / hook capabilities require user approval before enabling. */
+	consentRequired: boolean,
+};
+
 /**
  *  What an agent says about itself when it starts (`initialize` only: no session, so no
  *  MCP servers, hooks or sign-in run).
@@ -3080,6 +3611,8 @@ export type AgentProvider = {
 	commandReadOnlyReason: AgentCommandReadOnlyReason | null,
 	/**  Whether the command was found (on `PATH`). */
 	installed: boolean,
+	/**  Command the project host can run to install this missing built-in CLI. */
+	cliInstallCommand?: string | null,
 	/**  Whether OpenIDEA can run this agent's sign-in flow directly in an embedded terminal. */
 	canSignIn?: boolean,
 	/**  The built-in command can be owned by a global npm package. */
@@ -3240,6 +3773,13 @@ export type AgentSettings = {
 	 *  MCP memory bridge, and per-entry modes; tracked files on disk are never modified.
 	 */
 	memory?: AgentMemorySettings,
+	/**
+	 *  Agent plugin bundle policies (`[agents.plugins]`): registered marketplaces and non-sensitive
+	 *  config. Enablement lives in each harness's native config; capability consent is stored per machine.
+	 */
+	plugins?: AgentPluginSettings,
+	/**  Scheduled agent automations and headless scheduler host policies (`[agents.automations]`). */
+	automations?: AgentAutomationSettings,
 };
 
 /**  One discovered skill: a folder with a `SKILL.md`. */
@@ -3266,6 +3806,10 @@ export type AgentSkill = {
 	valid: boolean,
 	/**  What validation found (`name` mismatch, missing or over-long description…). */
 	warnings: string[],
+	/**  Parent agent plugin ID when this skill comes from an agent plugin bundle. */
+	pluginId?: string | null,
+	/**  Display name of the parent agent plugin. */
+	pluginName?: string | null,
 };
 
 /**  How an agent skill may run (`[agents.skills.<name>] mode = …`). */
@@ -3411,6 +3955,20 @@ export type AgentTask = {
 	unread?: boolean,
 	/**  Per-session recovery / network auto-retry window override in minutes (`0` = Off; `None` = inherit global). */
 	recoveryWindowMins?: number | null,
+	/**  Provenance metadata when this task was created or continued by an [`crate::automation::AgentAutomation`]. */
+	automation?: AgentTaskAutomation | null,
+};
+
+/**  Metadata linking an [`crate::AgentTask`] to the scheduled or manual automation run that started it. */
+export type AgentTaskAutomation = {
+	automationId: string,
+	automationName: string,
+	runId: string,
+	runNumber: number,
+	triggerSummary: string,
+	permissions?: AutomationPermissionMode | null,
+	scheduledForMs?: number | null,
+	catchUp?: boolean,
 };
 
 /**  Token pricing (Credits per 1M tokens) and context window capacity for one tier. */
@@ -3695,6 +4253,102 @@ export type AutoUpload = "never" |
 /**  Every save, including autosave and external changes. */
 "always";
 
+/**  Whether each scheduled firing starts a fresh task or continues the previous task's conversation. */
+export type AutomationContinuity = "newTask" | "sameTask";
+
+/**  What the scheduler does when one or more scheduled occurrences fell due while asleep or offline. */
+export type AutomationMisfirePolicy = 
+/**  Coalesce all missed occurrences into at most one catch-up run once awake and online. */
+"runOnce" | 
+/**  Skip missed occurrences and advance to the next future slot. */
+"skip";
+
+/**  Unattended approval level applied to sessions started by an automation. */
+export type AutomationPermissionMode = 
+/**  Ask before file edits and commands (pauses the task in `NeedsInput` and notifies the user). */
+"default" | 
+/**
+ *  Accept workspace file edits automatically while asking before commands (capped by the
+ *  user's interactive approval setting).
+ */
+"assisted" | 
+/**
+ *  Auto-approve tool and command requests when allowed by the user's interactive approval
+ *  setting and `Settings › Agents › Command Rules`.
+ */
+"allowAll";
+
+/**  When OpenIDEA holds an OS idle-sleep assertion during active automation turns. */
+export type AutomationPreventSleep = 
+/**  Prevent idle sleep while plugged into AC power. */
+"ac" | 
+/**  Prevent idle sleep whenever an automated turn is running. */
+"always" | 
+/**  Never hold an idle-sleep assertion. */
+"never";
+
+/**  Historical record of a single automation firing. */
+export type AutomationRun = {
+	id: string,
+	automationId: string,
+	automationName: string,
+	runNumber: number,
+	taskId?: string | null,
+	projectRoot?: IpcPath | null,
+	provider: string,
+	origin: AutomationRunOrigin,
+	occurrenceId?: string | null,
+	status: AutomationRunStatus,
+	startedMs: number | null,
+	finishedMs?: number | null,
+	error?: string | null,
+	unread?: boolean,
+	added?: number,
+	removed?: number,
+	branch?: string | null,
+	worktreeCleaned?: boolean,
+};
+
+/**  How an [`AutomationRun`] was initiated. */
+export type AutomationRunOrigin = { kind: "manual" } | { kind: "scheduled"; scheduledForMs: number | null; catchUp?: boolean };
+
+/**  Lifecycle state of an [`AutomationRun`]. */
+export type AutomationRunStatus = "running" | "needsInput" | "completed" | "failed" | "cancelled";
+
+/**  Paginated run history result. */
+export type AutomationRunsPage = {
+	runs: AutomationRun[],
+	nextCursor?: number | null,
+};
+
+/**  Full automation state snapshot returned to the UI. */
+export type AutomationSnapshot = {
+	automations: AgentAutomation[],
+	runs: AutomationRun[],
+	runsNextCursor?: number | null,
+	sessionSchedules: SessionSchedule[],
+	host: SchedulerHostStatus,
+};
+
+/**  Schedule or manual trigger of an [`AgentAutomation`]. */
+export type AutomationTrigger = { kind: "manual" } | { kind: "hourly"; minute: number; timeZone: string } | { kind: "daily"; hour: number; minute: number; timeZone: string } | { kind: "weekdays"; hour: number; minute: number; timeZone: string } | { kind: "weekly"; 
+/**  Days of week (`0` = Sunday .. `6` = Saturday). */
+days: number[]; hour: number; minute: number; timeZone: string } | { kind: "cron"; expression: string; timeZone: string } | { kind: "oneShot"; runAtMs: number | null };
+
+/**  Where an automation runs: in a project folder (checkout or fresh worktree) or as a standalone chat. */
+export type AutomationWorkspace = { kind: "project"; root: IpcPath; isolation?: Isolation; base?: string | null; autoCleanWorktree?: boolean } | { kind: "chatOnly" };
+
+/**
+ *  A changelist a version control system keeps itself (`svn changelist`, a Perforce
+ *  pending change), with its files. Id [`changelists::DEFAULT_ID`] is the default list.
+ */
+export type BackendChangelist = {
+	id: string,
+	name: string,
+	comment?: string,
+	files: IpcPath[],
+};
+
 /**  Appearance › Background Image. An empty `path` shows no image. */
 export type BackgroundImageSettings = {
 	path?: string,
@@ -3714,10 +4368,13 @@ export type BeforeLaunchTask = {
 	/**
 	 *  `run` (another configuration id) | `build` (project, or `target` = CMake build id) |
 	 *  `tool` (external tool id) |
-	 *  `command` (a shell command line) | `toolWindow` (tool window id).
+	 *  `command` (a shell command line) | `toolWindow` (tool window id) |
+	 *  `maven` / `gradle` (goals or tasks command line).
 	 */
 	kind: string,
 	target?: string,
+	/**  Build tool project directory, relative to the opened project when possible. */
+	projectDir?: string | null,
 };
 
 export type BlameLine = {
@@ -3727,6 +4384,8 @@ export type BlameLine = {
 	summary: string,
 	/**  The file blamed for this line when it had another path in the attributed commit. */
 	originPath?: IpcPath | null,
+	/**  The line's 0-based number in the attributed commit's version of the file. */
+	originLine?: number | null,
 };
 
 /**  History for Selection: the commits that changed a block of lines, newest first. */
@@ -3993,6 +4652,11 @@ export type BuildSettings = {
 	openToolWindow?: string,
 	/**  When to focus the Build tool window: `always` | `onError` | `never`. */
 	focusToolWindow?: string,
+	/**
+	 *  Build an Xcode project in the background when xcode-build-server has no build log to read
+	 *  yet, so cross-file code insight works before the first Run.
+	 */
+	xcodeIndexBuild?: boolean,
 };
 
 export type BuildSystem = "maven" | "gradle" | "cargo" | "go" | "typescript" | "cmake" | "dotnet" | 
@@ -4008,6 +4672,15 @@ export type ByteRange = {
 	total: number,
 };
 
+/**  The presets a profile made from `CMakePresets.json` runs with. */
+export type CMakePresetRef = {
+	configure?: string,
+	/**  The first build preset of `configure`, used by `cmake --build --preset`. */
+	build?: string | null,
+	/**  The first test preset of `configure`, used by `ctest --preset`. */
+	test?: string | null,
+};
+
 export type CMakeProfile = {
 	name?: string,
 	buildType?: string,
@@ -4017,11 +4690,54 @@ export type CMakeProfile = {
 	buildDir?: string,
 	buildArgs?: string[],
 	env?: { [key in string]: string },
+	/**  `false` keeps the profile listed but unused (CLion's "Enable profile"). */
+	enabled?: boolean,
+	/**  Toolchain name (Settings › Toolchains); empty = the default (first) toolchain. */
+	toolchain?: string,
+	/**
+	 *  Set only on the profiles made from presets: configure with `cmake --preset`, and the
+	 *  generator and cache variables come from the preset.
+	 */
+	preset?: CMakePresetRef | null,
+};
+
+/**
+ *  Settings › CMake and the toolbar switcher: every profile, saved ones then presets (with
+ *  whether each is enabled), and why the presets file cannot be read, if it cannot.
+ */
+export type CMakeProfileList = {
+	profiles: CMakeProfile[],
+	presetsError: string | null,
 };
 
 /**  Absent profiles retain automatic discovery for existing projects. */
 export type CMakeSettings = {
+	/**  Serialized as `null` when absent, so `cmake.profiles` stays a known settings key. */
 	profiles?: CMakeProfile[] | null,
+	/**
+	 *  `true` ignores `CMakePresets.json` / `CMakeUserPresets.json`; otherwise every visible
+	 *  configure preset whose condition holds is listed after the explicit profiles.
+	 */
+	ignorePresets?: boolean,
+	/**
+	 *  Configure presets (by name) enabled as profiles. As in CLion, a preset is listed but
+	 *  disabled until enabled here.
+	 */
+	enabledPresets?: string[],
+	/**
+	 *  The profile (by name) that build, run and debug use, as CLion's toolbar switcher;
+	 *  empty or unknown = the first enabled one.
+	 */
+	activeProfile?: string,
+};
+
+export type CacheEntry = {
+	name: string,
+	/**  `BOOL`, `STRING`, `PATH`, `FILEPATH`… */
+	kind: string,
+	value: string,
+	help: string,
+	advanced: boolean,
 };
 
 /**
@@ -4661,6 +5377,46 @@ export type ComposerInstallState = {
 	reason: ComposerInstall,
 };
 
+/**  Read-only CPU / memory limits read from `devcontainer.json` (`runArgs`) or Compose. */
+export type ConfiguredResourceLimits = {
+	cpus: number | null,
+	memoryBytes: number | null,
+	source: ResourceLimitSource,
+	/**  Path to the config file declaring the limits (`devcontainer.json` or Compose file). */
+	configPath: string | null,
+};
+
+/**
+ *  One conflict at a path, for the conflicts dialog: what a backend knows beyond the
+ *  three versions of [`MergeVersions`]. Git reports none (its conflicts are all text).
+ */
+export type ConflictDetail = {
+	kind: ConflictKind,
+	/**
+	 *  What happened, in the version control system's terms: `local file edit, incoming
+	 *  file delete upon update`.
+	 */
+	description: string,
+	/**  The property in conflict, with its local and incoming values (`None`: not set there). */
+	property: string | null,
+	mine: string | null,
+	theirs: string | null,
+	/**  A tree conflict whose incoming change deletes the item. */
+	incomingDelete: boolean,
+	/**  The revisions holding the incoming change's two sides, for a diff of what came in. */
+	left: string | null,
+	right: string | null,
+};
+
+/**  What is in conflict at a path. */
+export type ConflictKind = 
+/**  The file's content: the merge editor resolves it. */
+"text" | 
+/**  A versioned property (Subversion's `svn:ignore`…): pick a value. */
+"property" | 
+/**  The item itself: edited here and deleted there, added on both sides… */
+"tree";
+
 /**  Which version the user accepts, relative to the merge editor's labels. */
 export type ConflictSide = "ours" | "theirs";
 
@@ -4715,8 +5471,10 @@ export type ContainerPython = {
 	name: string,
 	/**  The Python version of the snapshot in use; `None`: no snapshot yet. */
 	version: string | null,
-	/**  The image the snapshot was copied from. */
+	/**  The image the snapshot was copied from; `None` for WSL. */
 	image: string | null,
+	/**  The interpreter's path in the container or distribution. */
+	executable: string | null,
 	/**  The copied library folders on this machine. */
 	folders: IpcPath[],
 	/**  Packages of the snapshot (read-only). */
@@ -4809,7 +5567,9 @@ export type CoverageReportSpec =
 /**  Every JaCoCo XML report (Maven `target/site/jacoco`, Gradle `build/reports/jacoco`) under `dir`. */
 { kind: "jacoco"; dir: IpcPath } | 
 /**  The tool's raw data is exported to lcov by `argv` first (coverage.py: `… -m coverage lcov -o <lcov>`). */
-{ kind: "exported"; runner: string; argv: string[]; cwd: IpcPath; env: { [key in string]: string }; lcov: IpcPath };
+{ kind: "exported"; runner: string; argv: string[]; cwd: IpcPath; env: { [key in string]: string }; lcov: IpcPath } | 
+/**  An Xcode result bundle, read with `xcrun xccov`; only files under `root` are kept. */
+{ kind: "xccov"; bundle: IpcPath; root: IpcPath };
 
 /**  One coverage run's report. */
 export type CoverageSuite = {
@@ -4819,6 +5579,12 @@ export type CoverageSuite = {
 	hasBranches: boolean,
 	/**  Sorted by path. */
 	files: FileCoverage[],
+};
+
+/**  C/C++ debugger executables. Empty paths use automatic discovery. */
+export type CppDebuggerSettings = {
+	gdbExecutable?: string,
+	lldbDapExecutable?: string,
 };
 
 /**  Payload for creating a new instruction or rule file. */
@@ -4847,6 +5613,13 @@ export type CreateRequest = {
 	name: string,
 	git: boolean,
 	values: { [key in string]: string },
+};
+
+/**  Request to attach a `Send Later` or `/loop` schedule to an existing session. */
+export type CreateSessionScheduleInput = {
+	taskId: string,
+	prompt: AgentPrompt,
+	kind: SessionScheduleKind,
 };
 
 /**  A custom property declaration (`--accent: #3b82f6`), for `var(--…)` completion and hover. */
@@ -4888,6 +5661,20 @@ export type CustomKeymap = {
 	parent?: string,
 	/**  Action id → bindings on top of `parent`; an empty list unbinds. */
 	overrides?: { [key in string]: string[] },
+};
+
+/**  Editor › General › Smart Keys › Cycle Identifier Case: the styles the action goes through. */
+export type CycleCaseSettings = {
+	/**  `snake_case` */
+	snake?: boolean,
+	/**  `SCREAMING_SNAKE_CASE` */
+	screaming?: boolean,
+	/**  `kebab-case` */
+	kebab?: boolean,
+	/**  `camelCase` */
+	camel?: boolean,
+	/**  `PascalCase` */
+	pascal?: boolean,
 };
 
 /**
@@ -5697,6 +6484,7 @@ export type DebuggerSettings = {
 	/**  Java: whether to reload changed classes into running debug sessions after compilation. */
 	hotSwapAfterCompile?: HotSwapPolicy,
 	python?: PythonDebuggerSettings,
+	cpp?: CppDebuggerSettings,
 };
 
 /**  An editor decoration. */
@@ -5913,6 +6701,43 @@ export type DetectedVcsRoot = {
 	kind: VcsKind,
 };
 
+/**  Running or stopped container metadata for a dev container. */
+export type DevContainerContainerSummary = {
+	id: string,
+	name: string,
+	state: string,
+	status: string,
+	running: boolean,
+};
+
+/**  Plain-language report when Docker confirms an OOM exit. */
+export type DevContainerOomReport = {
+	oomKilled: boolean,
+	exitCode: number | null,
+	/**  Effective memory limit in bytes that was hit (container limit, else Docker VM limit). */
+	memoryLimitBytes: number | null,
+	/**  Plain-language message, e.g. `"The dev container ran out of its 4 GB memory limit."`. */
+	message: string,
+	/**  Where the memory limit is configured (`devcontainerRunArgs`, `composeDeployLimits`, `dockerVm`, `none`). */
+	limitSource: ResourceLimitSource,
+	/**  Path to `devcontainer.json` or Compose file where limits are configured, when known. */
+	configPath: string | null,
+};
+
+/**
+ *  Unified resource snapshot for a project's dev container: effective limits, read-only configured
+ *  limits, live usage (`docker stats`), OOM report, and `hostRequirements` check.
+ */
+export type DevContainerResourceStatus = {
+	configPath: string | null,
+	container: DevContainerContainerSummary | null,
+	limits: DockerContainerLimits,
+	configuredLimits: ConfiguredResourceLimits | null,
+	usage: DockerContainerStats | null,
+	oom: DevContainerOomReport | null,
+	hostRequirements: HostRequirementsCheck,
+};
+
 export type Diagnostic = {
 	range: Range,
 	severity: Severity,
@@ -6108,6 +6933,16 @@ export type DockerContainer = {
 	labels?: { [key in string]: string },
 };
 
+/**  Effective cgroup resource limits on a Docker container (`HostConfig`). */
+export type DockerContainerLimits = {
+	/**  CPU core limit (`NanoCpus / 1e9`, else `CpuQuota / CpuPeriod`), `None` if unlimited. */
+	cpus: number | null,
+	/**  Memory limit in bytes (`HostConfig.Memory`), `None` if unlimited (`0`). */
+	memoryBytes: number | null,
+	/**  Memory + swap limit in bytes (`HostConfig.MemorySwap`, if > 0). */
+	memorySwapBytes: number | null,
+};
+
 /**  Live resource metrics returned by `docker stats --no-stream --no-trunc --format '{{json .}}'`. */
 export type DockerContainerStats = {
 	cpuPerc: string,
@@ -6280,10 +7115,12 @@ export type DocumentInfo = {
 	 */
 	canReloadEncoding: boolean,
 	/**
-	 *  Marks files above `ide_vfs::LARGE_FILE_THRESHOLD` for reduced editor
+	 *  Marks files above the editor's code insight size limit for reduced editor
 	 *  features such as disabling language servers and folding.
 	 */
 	large?: boolean,
+	/**  File exceeds the hard editing limit independently of the code insight preference. */
+	tooLarge?: boolean,
 	/**  Effective `.editorconfig` properties, when any section applies. */
 	editorconfig?: EditorConfigProps | null,
 	/**
@@ -6506,6 +7343,8 @@ export type EditorLaunch = {
 export type EditorSettings = {
 	fontFamily?: string,
 	fontSize?: number | null,
+	/**  Largest document (in MiB) eligible for syntax analysis and language-server features. */
+	maxCodeInsightFileSizeMb?: number,
 	lineHeight?: number | null,
 	tabSize?: number,
 	insertSpaces?: boolean,
@@ -6780,7 +7619,7 @@ export type ExternalFormatterSettings = {
 
 /**  A session on this machine that no task holds yet. */
 export type ExternalSession = {
-	/**  The [`crate::AgentProvider`] id that owns it (`claude`, `codex`). */
+	/**  The [`crate::AgentProvider`] id that owns it (`claude`, `codex`, `copilot`). */
 	provider: string,
 	/**  The id resuming it names (`--resume`, `thread/resume`). */
 	sessionId: string,
@@ -6789,6 +7628,11 @@ export type ExternalSession = {
 	cwd: string | null,
 	/**  File modification time, ms since the epoch. */
 	updatedMs: number | null,
+	/**
+	 *  Another live process (VS Code, a terminal Copilot CLI) has it open: importing would let two
+	 *  apps write the same session, so forking a copy is the safe choice.
+	 */
+	inUse: boolean,
 };
 
 /**  Tools › External Tools entry. */
@@ -6852,9 +7696,13 @@ export type Field = {
 	/**  Shown only while each listed field has one of its values. */
 	visible: { [key in string]: string[] },
 	hint: string,
+	/**  The UI offers the value last used as the default. */
+	remember: boolean,
 };
 
-export type FieldKind = { type: "text"; pattern: string | null; placeholder: string } | { type: "choice"; options: ChoiceOption[]; segmented: boolean } | { type: "checkbox" } | 
+export type FieldKind = { type: "text"; pattern: string | null; placeholder: string; 
+/**  Always its default. */
+readonly: boolean } | { type: "choice"; options: ChoiceOption[]; segmented: boolean } | { type: "checkbox" } | 
 /**
  *  An installed SDK of this kind (`jdk`); the value is its home (its version when
  *  `version`), empty = automatic. SDKs older than `min` are not offered.
@@ -7321,6 +8169,12 @@ export type GeneratorInfo = {
 	icon: string,
 	order: number,
 	description: string,
+	/**  Apple platforms whose tab of the Xcode Project chooser lists it; empty for other generators. */
+	platforms: string[],
+	/**  Its section in that chooser. */
+	section: string,
+	/**  A regex the project name must match. */
+	namePattern: string | null,
 	/**  Offer "Create Git repository". */
 	git: boolean,
 	fields: Field[],
@@ -7961,6 +8815,25 @@ export type HostProcess = {
 	memoryBytes: number | null,
 };
 
+/**  Minimum host / Docker VM resources declared by `hostRequirements` in `devcontainer.json`. */
+export type HostRequirements = {
+	/**  Minimum CPU cores (`hostRequirements.cpus`). */
+	cpus: number | null,
+	/**  Minimum memory in bytes (`hostRequirements.memory`, e.g. `"8gb"`). */
+	memoryBytes: number | null,
+	/**  Minimum free storage in bytes (`hostRequirements.storage`, e.g. `"32gb"`). */
+	storageBytes: number | null,
+};
+
+/**  Result of comparing `hostRequirements` in `devcontainer.json` with this machine and the Docker VM. */
+export type HostRequirementsCheck = {
+	met: boolean,
+	configPath: string | null,
+	requirements: HostRequirements | null,
+	environment: ResourceEnvironment,
+	shortfalls: RequirementShortfall[],
+};
+
 /**  What triggered a hot reload; `flutter debug_adapter` takes it as `reason`. */
 export type HotReloadReason = "manual" | "save";
 
@@ -8082,10 +8955,16 @@ export type IdeEvent =
 { type: "windowGroupsChanged" } | 
 /**  A project was loaded or unloaded for the MCP server without a window of its own. */
 { type: "mcpBackgroundProjectsChanged" } | 
+/**  Agent automations, run history, or session schedules changed on the host. */
+{ type: "automationsChanged" } | 
 /**  A window entered or left full screen, itself or as a member of a full-screen window group. */
 { type: "windowFullscreenChanged" } | 
 /**  This remote window's connection ended or another window took over the session. */
-{ type: "remoteConnectionLost"; host: string; takenOver?: boolean } | { type: "projectTrustChanged"; root: IpcPath; trusted: boolean } | 
+{ type: "remoteConnectionLost"; host: string; takenOver?: boolean; 
+/**  Plain-language explanation when a dev container exited from the OOM killer (`OOMKilled` / exit 137). */
+oomMessage?: string | null; 
+/**  Local configuration file (`devcontainer.json` or Compose file) that sets the container's limit. */
+oomConfigPath?: string | null } | { type: "projectTrustChanged"; root: IpcPath; trusted: boolean } | 
 /**
  *  The project's direnv environment (`.envrc`) could not be loaded, or a file it is read
  *  from changed and it can be reloaded.
@@ -8330,6 +9209,8 @@ export type InlayHint = {
 /**  Editor › Inlay Hints. */
 export type InlayHintsSettings = {
 	types?: boolean,
+	/**  Inferred variable and field types from the JavaScript and TypeScript servers (on, as in WebStorm). */
+	jsTsTypes?: boolean,
 	parameters?: boolean,
 	/**  Hints of other kinds (chaining, closing labels…). */
 	other?: boolean,
@@ -8448,6 +9329,34 @@ export type InspectionSettings = {
 	ideProfiles?: { [key in string]: CustomInspectionProfile },
 	/**  Profiles copied at project level (project settings), by key. */
 	projectProfiles?: { [key in string]: CustomInspectionProfile },
+};
+
+/**  Request payload to install a previewed agent plugin into a selected harness's native plugin directory. */
+export type InstallAgentPluginRequest = {
+	/**  `"github"` or `"local"`. */
+	sourceKind: string,
+	owner?: string | null,
+	repo?: string | null,
+	gitRef?: string | null,
+	/**  Pinned root tree SHA from preview when `source_kind == "github"`. */
+	treeSha?: string | null,
+	/**  Pinned commit SHA from preview when `source_kind == "github"`. */
+	commitSha?: string | null,
+	subpath?: string,
+	localPath?: string | null,
+	marketplace?: string | null,
+	marketplaceSource?: string | null,
+	scope: McpScope,
+	/**  Native harness the plugin is installed for (`claude`, `copilot`, `codex`, or `gemini`). */
+	harness: string,
+	approveCapabilities?: boolean,
+	/**
+	 *  The preview's `capabilityHash` the user approved; the install is refused if the installed
+	 *  folder resolves to different executable capabilities.
+	 */
+	approvedCapabilityHash?: string | null,
+	confirmWarnings?: boolean,
+	overwrite?: boolean,
 };
 
 /**  A command line that installs a missing tool (run in the Run tool window). */
@@ -8578,7 +9487,7 @@ export type InterfaceMember = {
 };
 
 /**  Why an in-flight turn stopped before completing. */
-export type InterruptionReason = "windowClose" | "quit" | "restart" | "backendUpgrade" | "backendStop" | "unexpectedExit" | "networkTimeout";
+export type InterruptionReason = "windowClose" | "quit" | "restart" | "backendUpgrade" | "backendStop" | "unexpectedExit" | "networkTimeout" | "cursorCapacity";
 
 /**  Optional parts of the invalidation; the symbol index is always rebuilt. */
 export type InvalidateCachesOptions = {
@@ -8590,14 +9499,22 @@ export type InvalidateCachesOptions = {
 	buildCaches?: boolean,
 };
 
-/**  One simulator `simctl list devices available` reports. */
+/**
+ *  One simulator `simctl list devices available` reports, or one physical device
+ *  `devicectl list devices` knows.
+ */
 export type IosSimulator = {
 	udid: string,
 	name: string,
 	/**  The runtime, as Xcode shows it: `iOS 27.0`. */
 	runtime: string,
-	/**  `Booted`, `Shutdown`, `Booting`, `Shutting Down`. */
+	/**
+	 *  `Booted`, `Shutdown`, `Booting`, `Shutting Down`; for a physical device [`AVAILABLE`],
+	 *  [`UNAVAILABLE`] (not connected) or [`DEVELOPER_MODE_OFF`].
+	 */
 	state: string,
+	/**  An iPhone or iPad rather than a simulator. */
+	physical: boolean,
 };
 
 /**  A binary argument or result of an IPC command. */
@@ -8704,6 +9621,16 @@ export type JdkReleases = {
 export type JdkVendor = {
 	id: string,
 	name: string,
+};
+
+/**  What importing a JetBrains IDE's recent projects did (or, as a preview, would do). */
+export type JetBrainsRecentImport = {
+	/**  Projects added to the recent projects. */
+	imported: number,
+	/**  Projects left out because their folder no longer exists. */
+	missing: number,
+	/**  Project groups added. */
+	groups: number,
 };
 
 /**
@@ -9225,6 +10152,7 @@ export type LanguagesSettings = {
 	arduino?: ArduinoSettings,
 	zig?: ZigSettings,
 	flutter?: FlutterSettings,
+	swift?: SwiftSettings,
 };
 
 export type LargeCommitFile = {
@@ -9435,6 +10363,8 @@ export type LocatedTool = {
 export type LocatedTools = {
 	tools: LocatedTool[],
 	compileDir: IpcPath,
+	/**  macOS SDK for `clang -isysroot`; absent off macOS or when no SDK is installed. */
+	macosSysroot: IpcPath | null,
 };
 
 /**
@@ -9592,6 +10522,11 @@ export type MarkdownSettings = {
 	previewLayout?: MarkdownPreviewLayout,
 	/**  Preview (and notebook Markdown cell) font size in px; unset follows the editor font size. */
 	previewFontSize?: number | null,
+	/**
+	 *  Whether `.mdx` previews ask before running JSX components/imports, run automatically in
+	 *  trusted projects, or stay in static safe mode.
+	 */
+	mdxExecution?: MdxExecutionPolicy,
 	/**
 	 *  "Detect commands that can be run right from Markdown files": gutter run icons on
 	 *  shell code blocks and on command lines in code blocks.
@@ -9751,6 +10686,8 @@ export type MavenSettings = {
 	activeProfiles?: string,
 	/**  Delegate IDE build/run actions to Maven: launches build with Maven (`javac`) instead of jdtls (ECJ). */
 	delegateBuild?: boolean,
+	/**  Maven goals (`groupId:artifactId:goal`) the IDE may skip in compile phases. Empty by default. */
+	ignoredCompileGoals?: string[],
 	/**
 	 *  Download `-sources.jar` of dependencies when the Java language server imports the
 	 *  project (jdtls `java.maven.downloadSources`). Off: sources are fetched on demand
@@ -9765,6 +10702,9 @@ export type MavenSettings = {
 	/**  Who runs the JUnit 5 tests of the gutter's Run / Debug. */
 	runTestsUsing?: MavenRunTestsUsing,
 };
+
+/**  The execution target recorded with an MCP agent run. */
+export type McpAgentRunTarget = { kind: "host" } | { kind: "container"; id: string };
 
 /**  What keeps an idle background project loaded. */
 export type McpBackgroundHold = 
@@ -9879,6 +10819,10 @@ export type McpServer = {
 	agents?: string[],
 	/**  True when this Workspace server was added outside OpenIDEA and has not been approved yet. */
 	unapproved?: boolean,
+	/**  Parent agent plugin ID when this server is live-projected from an enabled agent plugin bundle. */
+	pluginId?: string | null,
+	/**  Display name of the parent agent plugin. */
+	pluginName?: string | null,
 };
 
 /**  Payload for creating or updating a user or workspace MCP server. */
@@ -9987,7 +10931,12 @@ export type McpTransport = "stdio" | "http" | "sse";
  *  the window's own Debug action builds the launch. `Breakpoints` replaces the window's
  *  breakpoints, which the editor owns, persists and mirrors to the backend.
  */
-export type McpUiRequest = { type: "confirm"; client: string; tool: string; subject: string; project: string; detail: string | null } | { type: "openFile"; path: IpcPath; line: number | null; column: number | null } | { type: "agentRun"; name: string; command: string; cwd: IpcPath; env: { [key in string]: string } } | { type: "runConfiguration"; config: unknown } | 
+export type McpUiRequest = { type: "confirm"; client: string; tool: string; subject: string; project: string; detail: string | null; 
+/**
+ *  The project is served without a window: the request shows in another project's window,
+ *  which names it and keeps the keyboard focus where it is.
+ */
+background?: boolean } | { type: "openFile"; path: IpcPath; line: number | null; column: number | null } | { type: "agentRun"; name: string; command: string; cwd: IpcPath; env: { [key in string]: string }; target: McpAgentRunTarget } | { type: "runConfiguration"; config: unknown } | 
 /**  Start a run configuration in Debug mode as the IDE's Debug action would. */
 { type: "debugConfiguration"; config: unknown } | 
 /**
@@ -10002,6 +10951,8 @@ export type McpUiRequest = { type: "confirm"; client: string; tool: string; subj
 { type: "removeBreakpoints"; path: string | null; line: number | null } | 
 /**  Flushes the editor's pending breakpoint syncs before an agent reads the backend list. */
 { type: "flushBreakpoints" };
+
+export type MdxExecutionPolicy = "ask" | "trusted" | "off";
 
 /**  Answer of `readMemory`: `data` starts at `address`; the `unreadable_bytes` after it could not be read. */
 export type MemoryBlock = {
@@ -10191,6 +11142,12 @@ export type NavigationFiles = {
 	paths: IpcPath[],
 	indexing: boolean,
 	extensions: string[],
+	/**
+	 *  In-scope files matching `extensions`; `paths` holds the first
+	 *  `MAX_NAVIGATION_FILES` of them.
+	 */
+	total: number,
+	truncated: boolean,
 };
 
 export type NavigationResult = {
@@ -10403,6 +11360,10 @@ export type OutlineItem = {
 	children: OutlineItem[],
 	/**  Unknown (`None`) for language-server symbols and languages without the notion. */
 	visibility?: Visibility | null,
+	/**  Rust `impl Trait for Type`: the trait's name in the header (its last path segment, where go-to-definition lands), from the syntax tree. */
+	implements?: Range | null,
+	/**  Rust `impl [Trait for] Type`: the implementing type's name (its last path segment), from the syntax tree. */
+	self_type?: Range | null,
 };
 
 export type OutputChunk = { kind: "stdout"; text: string } | { kind: "stderr"; text: string } | 
@@ -12153,6 +13114,11 @@ export type ReplaceSummary = {
 	files: number,
 	replacements: number,
 	failed: number,
+	/**
+	 *  Files changed in the editor but not saved because the file changed on disk first;
+	 *  counted in `files` too.
+	 */
+	unsaved: number,
 	cancelled: boolean,
 	elapsedMs: number,
 };
@@ -12196,6 +13162,18 @@ export type Requirement = {
 	hint: string,
 };
 
+/**  Which resource dimension fell short of `hostRequirements`. */
+export type RequirementResource = "cpus" | "memory" | "storage";
+
+/**  One unmet `hostRequirements` entry. */
+export type RequirementShortfall = {
+	resource: RequirementResource,
+	source: ShortfallSource,
+	required: string,
+	available: string,
+	message: string,
+};
+
 /**  `git reset` modes offered by Reset Current Branch to Here. */
 export type ResetMode = "soft" | "mixed" | "hard" | "keep";
 
@@ -12204,6 +13182,25 @@ export type ResolvedMapping = {
 	local: IpcPath,
 	deployment: string,
 };
+
+/**  Machine and Docker daemon / VM resources compared against `hostRequirements`. */
+export type ResourceEnvironment = {
+	hostCpus: number,
+	hostMemoryBytes: number | null,
+	hostStorageAvailableBytes: number | null,
+	dockerCpus: number | null,
+	dockerMemoryBytes: number | null,
+	dockerOs: string | null,
+};
+
+/**  Where a dev container's CPU / memory limit is configured. */
+export type ResourceLimitSource = "none" | 
+/**  `runArgs` in `devcontainer.json` (`--cpus`, `--memory`, `-m`, `--cpu-quota`). */
+"devcontainerRunArgs" | 
+/**  `deploy.resources.limits` (or `cpus` / `mem_limit`) in a Docker Compose file. */
+"composeDeployLimits" | 
+/**  The Docker daemon / VM ceiling (no per-container cap was configured). */
+"dockerVm";
 
 /**  How interrupted agent tasks are handled when a project reopens. */
 export type ResumeInterruptedPolicy = 
@@ -12422,7 +13419,10 @@ export type RunTarget = {
 	name?: string,
 	/**  [`SshConfiguration::id`] (SSH). */
 	sshConfig?: string,
-	/**  Remote folder the project is synchronised to and run from (SSH). */
+	/**
+	 *  Remote folder the project is synchronised to and run from (SSH); the project's Linux
+	 *  path, empty = its `/mnt/<drive>` path (WSL).
+	 */
 	projectRoot?: string,
 	/**  Upload changed project files before each run (SSH). */
 	syncBeforeRun?: boolean,
@@ -12430,6 +13430,7 @@ export type RunTarget = {
 	python?: string,
 	node?: string,
 	java?: string,
+	php?: string,
 	/**
 	 *  Id of a Docker connection of the Services tool window (Docker, Compose);
 	 *  empty = the CLI's own daemon.
@@ -12452,6 +13453,8 @@ export type RunTarget = {
 	runOptions?: string,
 	/**  Run as the image's user instead of the project folder's owner (Linux). */
 	imageUser?: boolean,
+	/**  Distribution name, as `wsl.exe -l -q` lists it (WSL). */
+	distro?: string,
 };
 
 /**  Where a run target runs configurations. */
@@ -12461,7 +13464,12 @@ export type RunTargetKind =
 /**  A new container of an image (`docker run --rm`), the project bind-mounted. */
 "docker" | 
 /**  A new container of a Compose service (`docker compose run --rm`). */
-"compose";
+"compose" | 
+/**
+ *  A WSL distribution on this Windows machine (`wsl.exe -d <distro>`), the project read
+ *  through `/mnt/<drive>`.
+ */
+"wsl";
 
 export type RustSettings = {
 	/**  Directory holding `cargo` / `rustc`; empty = `PATH` / rustup default. */
@@ -12474,6 +13482,32 @@ export type RustSettings = {
 	checkCommand?: string,
 	/**  Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated. */
 	rustfmtArgs?: string,
+};
+
+/**  Input payload for creating or updating an [`AgentAutomation`]. */
+export type SaveAutomationInput = {
+	id?: string | null,
+	name: string,
+	enabled: boolean,
+	prompt: AgentPrompt,
+	workspace: AutomationWorkspace,
+	continuity?: AutomationContinuity,
+	provider: string,
+	config?: AgentConfigChoice[],
+	permissions?: AutomationPermissionMode,
+	mcpOverrides?: { [key in string]: boolean },
+	skillOverrides?: { [key in string]: AgentSkillMode },
+	memoryOverrides?: AgentMemoryOverrides | null,
+	trigger: AutomationTrigger,
+	allowAgentSchedule?: boolean,
+	/**
+	 *  When `true` on an update, explicitly discards any pending agent-scheduled
+	 *  `next_run_override_ms` / `next_prompt_override` and reverts to the regular `trigger`.
+	 */
+	clearOverride?: boolean,
+	misfirePolicy?: AutomationMisfirePolicy | null,
+	disableAfterMs?: number | null,
+	maxRuns?: number | null,
 };
 
 export type SbtBuild = {
@@ -12502,6 +13536,22 @@ export type ScaffoldEvent =
 { type: "step"; text: string } | 
 /**  A line of a tool's output. */
 { type: "line"; text: string };
+
+/**  Live status of the host's automation scheduler and OS boot/login service. */
+export type SchedulerHostStatus = {
+	remote: boolean,
+	hostLabel: string,
+	activeSchedules: number,
+	runningRuns: number,
+	needsInputRuns: number,
+	unreadRuns: number,
+	nextRunMs?: number | null,
+	bootServiceKind: string,
+	bootServiceRegistered: boolean,
+	bootServicePath?: IpcPath | null,
+	bootServiceError?: string | null,
+	linuxLingerEnabled?: boolean | null,
+};
 
 export type Scope = {
 	name: string,
@@ -12552,7 +13602,9 @@ export type SdkKind = "python" | "node" |
 /**  .NET SDKs of the `dotnet` on the search path; `version` is what `global.json` pins. */
 "dotnet" | 
 /**  Flutter SDK roots. */
-"flutter";
+"flutter" | 
+/**  `Xcode.app` bundles. */
+"xcode";
 
 /**
  *  IDEA's search context: matches anywhere, only in, or outside comments and
@@ -12697,6 +13749,23 @@ export type SessionInfo = {
 	parent: DebugSessionId | null,
 };
 
+/**  Active schedule attached to a specific [`crate::AgentTask`] session. */
+export type SessionSchedule = {
+	id: string,
+	taskId: string,
+	projectRoot: IpcPath,
+	prompt: AgentPrompt,
+	kind: SessionScheduleKind,
+	paused?: boolean,
+	pausedReason?: string | null,
+	nextRunMs: number | null,
+	runs?: number,
+	createdMs: number | null,
+};
+
+/**  In-session lightweight schedule (`Send Later` one-shot or `/loop` recurring prompt). */
+export type SessionScheduleKind = { kind: "sendLater"; runAtMs: number | null } | { kind: "loop"; intervalSecs: number };
+
 export type Settings = {
 	general?: GeneralSettings,
 	appearance?: AppearanceSettings,
@@ -12760,6 +13829,8 @@ export type Settings = {
 	/**  Build, Execution, Deployment › Run Targets. */
 	runTargets?: RunTarget[],
 	cmake?: CMakeSettings,
+	/**  Build, Execution, Deployment › Toolchains; the first is the default. */
+	toolchains?: Toolchain[],
 	/**  Settings › Agents. */
 	agents?: AgentSettings,
 	/**  Agents › MCP Server (global only). */
@@ -12873,6 +13944,9 @@ export type ShelvedChangeList = {
 	/**  Paths relative to the patch base. */
 	files: ChangedFile[],
 };
+
+/**  Whether the machine, the Docker VM, or both fell short of `hostRequirements`. */
+export type ShortfallSource = "host" | "dockerVm" | "both";
 
 export type Signature = {
 	label: string,
@@ -12991,6 +14065,8 @@ export type SmartKeysSettings = {
 	insertDocStub?: boolean,
 	/**  Backspace › Unindent: `autoindent` (proper indent position) | `nearest` indent position | `none`. */
 	backspaceUnindent?: string,
+	/**  The styles Cycle Identifier Case goes through. */
+	cycleCase?: CycleCaseSettings,
 };
 
 export type SourceFolder = {
@@ -13317,6 +14393,105 @@ export type StubLink = {
 
 export type SubmoduleRollbackSource = "head" | "index";
 
+/**  Checkout / merge depth for Subversion commands. */
+export type SvnDepth = "empty" | "files" | "immediates" | "infinity";
+
+/**  An eligible source revision returned to the Merge From… dialog. */
+export type SvnEligibleRevision = {
+	revision: number,
+	author: string,
+	timeMs: number | null,
+	message: string,
+};
+
+/**  Paginated response from `svn_eligible_revisions`. */
+export type SvnEligibleRevisionsPage = {
+	items: SvnEligibleRevision[],
+	hasMore: boolean,
+	total: number,
+};
+
+/**  Options sent from the Subversion Merge From… dialog. */
+export type SvnMergeOptions = {
+	sourceUrl: string,
+	revisions: string | null,
+	reintegrate?: boolean,
+	dryRun?: boolean,
+	recordOnly?: boolean,
+	ignoreAncestry?: boolean,
+	force?: boolean,
+	ignoreWhitespace?: string | null,
+	depth?: SvnDepth | null,
+};
+
+/**  Result counts and output lines from `svn_merge` / `svn_revert_revision`. */
+export type SvnMergeResult = {
+	updated: number,
+	added: number,
+	deleted: number,
+	conflicted: number,
+	output: string[],
+};
+
+/**  Subversion branch/line URL resolved for a working copy (preserving any subtree subpath). */
+export type SvnMergeSource = {
+	name: string,
+	url: string,
+	current: boolean,
+};
+
+/**  One versioned property (`svn:ignore`, `svn:needs-lock`, or the user's own). */
+export type SvnProperty = {
+	name: string,
+	value: string,
+};
+
+/**
+ *  Where a working copy points (VCS › Subversion › Relocate shows the current URL), and what
+ *  the Working Copies tab shows of it.
+ */
+export type SvnRepositoryInfo = {
+	url: string,
+	rootUrl: string,
+	uuid: string,
+	revision: number | null,
+	depth: string,
+	/**  The oldest svn release that reads the working copy (`1.8`); `None` before svn 1.15. */
+	format: string | null,
+};
+
+/**  Settings › Version Control › Subversion (`vcs.svn`). */
+export type SvnSettings = {
+	/**  Path to the svn executable; empty = auto-detect. */
+	executable?: string,
+	/**
+	 *  Run svn as if in a terminal: its password, passphrase and certificate prompts open
+	 *  dialogs. Off, svn runs with `--non-interactive` and a rejected login asks once.
+	 */
+	interactive?: boolean,
+	/**  Pass `--config-dir config_dir` to every svn command. */
+	useCustomConfigDir?: boolean,
+	configDir?: string,
+};
+
+/**
+ *  Settings › Version Control › Subversion: the svn found on `PATH` or in a usual
+ *  install folder, and the version of `executable` (that one when empty).
+ */
+export type SvnVersion = {
+	detected: string | null,
+	version: string | null,
+	error: string | null,
+};
+
+export type SwiftSettings = {
+	/**
+	 *  The Xcode (`Xcode.app` or its `Contents/Developer`) whose tools the project's sourcekit-lsp,
+	 *  `xcodebuild`, `xcrun` and terminals use, as `DEVELOPER_DIR`. Empty = the `xcode-select` one.
+	 */
+	xcode?: string,
+};
+
 export type SymbolFilter = "all" | 
 /**  Go to Class (⌘O): classes, interfaces, structs, enums, traits, type aliases. */
 "types";
@@ -13382,6 +14557,26 @@ export type SyntaxCacheStats = {
 	fullParses: number,
 };
 
+/**  A theme-token mark returned by one plugin. `plugin` is assigned by the host. */
+export type SyntaxDecoration = {
+	plugin: string,
+	range: Range,
+	token: string,
+	/**  Checked colours, `#rrggbb` / `#rrggbbaa` in lower case; painted instead of `token`. */
+	foreground: SyntaxForeground | null,
+};
+
+/**
+ *  Answer of `plugin_syntax_decorations`. `stale` means the document changed
+ *  while the plugins were running; `marks` is then empty.
+ */
+export type SyntaxDecorationBatch = {
+	version: number,
+	epoch: number,
+	stale: boolean,
+	marks: SyntaxDecoration[],
+};
+
 export type SyntaxError = {
 	kind: SyntaxErrorKind,
 	range: Range,
@@ -13402,6 +14597,12 @@ export type SyntaxErrors = {
 	errors: SyntaxError[],
 	/**  More errors exist than were returned (see `MAX_SYNTAX_ERRORS`). */
 	truncated: boolean,
+};
+
+/**  A mark's own foreground for dark and for light themes. */
+export type SyntaxForeground = {
+	dark: string,
+	light: string,
 };
 
 /**  Highlight classes sent to the UI, which maps each onto a Lezer tag. */
@@ -13432,6 +14633,16 @@ export type SyntaxNode = {
 	missing: boolean,
 	/**  The node or a descendant is an error / missing node. */
 	hasError: boolean,
+};
+
+/**
+ *  One node of an editor syntax snapshot (`syntax-decorations-provider`).
+ *  `parent` indexes this same list.
+ */
+export type SyntaxNodeSnapshot = {
+	name: string,
+	range: Range,
+	parent: number | null,
 };
 
 /**  A sortable table's order: the column and the direction. */
@@ -13505,13 +14716,14 @@ export type TerminalSettings = {
 	closeOnExit?: boolean,
 	mouseReporting?: boolean,
 	copyOnSelection?: boolean,
+	/**  Programs may set the clipboard with OSC 52 (tmux, Neovim, TUIs over SSH); never read it. */
+	osc52Clipboard?: boolean,
 	pasteOnMiddleClick?: boolean,
 	/**  Right-click pastes instead of opening the context menu (Ctrl or Shift + right-click still opens it). */
 	rightClickPaste?: boolean,
 	overrideIdeShortcuts?: boolean,
 	shellIntegration?: boolean,
 	highlightHyperlinks?: boolean,
-	highlightSelection?: boolean,
 	/**  Highlights typed commands the IDE recognises; Run Highlighted Command runs them with it. */
 	runCommandsUsingIde?: boolean,
 	optionAsMeta?: boolean,
@@ -13637,6 +14849,14 @@ export type ThreadInfo = {
 	name: string,
 };
 
+export type TomcatDeploymentInfo = {
+	index: number,
+	name: string,
+	deployment: string,
+	contextPath: string,
+	descriptorName: string,
+};
+
 export type TomcatHome = {
 	version: string,
 	libraries?: string[],
@@ -13656,12 +14876,29 @@ export type TomcatInstallation = {
 	tomee?: boolean,
 };
 
+export type TomcatLogChunk = {
+	file?: string | null,
+	text: string,
+	nextOffset: number,
+	reset: boolean,
+};
+
 /**  How tool calls between messages show. */
 export type ToolCallDisplay = 
 /**  A run of calls is one line saying what they did ("Read 4 files · Edited 2 files"). */
 "grouped" | 
 /**  Each call on its own line. */
 "each";
+
+/**
+ *  One tool of a toolchain as Settings › Toolchains shows it: the executable used (chosen, from the
+ *  MinGW directory, else found on `PATH`) and its version, or why it cannot be used.
+ */
+export type ToolCheck = {
+	path: string | null,
+	version: string | null,
+	problem: string | null,
+};
 
 /**
  *  Tools › Download sources: mirrors the installer tries, in order, when `github.com` is slow
@@ -13688,6 +14925,8 @@ export type ToolDownloadSettings = {
 	 *  crates.io). Off by default.
 	 */
 	configuredRegistriesOnly?: boolean,
+	/**  The managed Vue Language Server release. Empty selects it from the project's Vue dependency. */
+	vueLanguageServerVersion?: string,
 };
 
 /**  UI-facing state of one tool. */
@@ -13759,6 +14998,32 @@ export type ToolUpdate = {
 	latest: string,
 };
 
+/**
+ *  Build, Execution, Deployment › Toolchains (IDE-wide, as in CLion). Empty fields are
+ *  detected: from the MinGW directory, else from `PATH`.
+ */
+export type Toolchain = {
+	name?: string,
+	kind?: ToolchainKind,
+	/**  The MinGW directory (the one holding `bin`). */
+	path?: string,
+	cmake?: string,
+	/**  `CMAKE_MAKE_PROGRAM`: make, mingw32-make or ninja. */
+	buildTool?: string,
+	cCompiler?: string,
+	cxxCompiler?: string,
+	debugger?: string,
+};
+
+export type ToolchainKind = 
+/**  Tools from the chosen paths, else from `PATH`. */
+"system" | 
+/**
+ *  A MinGW / MSYS2 directory: its `bin` goes first on `PATH`, with gcc, g++,
+ *  mingw32-make and gdb from there.
+ */
+"mingw";
+
 /**  Something the user must know to read the trace correctly. */
 export type TraceBanner = { kind: "truncated"; dropped: number } | 
 /**  `count()` on a sized source skips the pipeline, so nothing was recorded. */
@@ -13822,6 +15087,12 @@ export type TrustStatus = {
 	decided: boolean,
 };
 
+/**  tsserver's log verbosity, as vtsls' `typescript.tsserver.log` spells it. */
+export type TsServerLog = "off" | "terse" | "normal" | "requestTime" | "verbose";
+
+/**  A file vtsls opens for a document: its project's configuration or the TS Server log. */
+export type TypeScriptFile = "projectConfig" | "serverLog";
+
 export type TypeScriptSettings = {
 	/**
 	 *  `bundled` (the server's own TypeScript), `workspace` (`node_modules/typescript`),
@@ -13834,6 +15105,8 @@ export type TypeScriptSettings = {
 	 *  vtsls default 3072 dies in a GC death spiral), else unset (vtsls default).
 	 */
 	tsserverMaxMemory?: number,
+	/**  tsserver's log (`typescript.tsserver.log`). TypeScript: Open TS Server Log opens it. */
+	tsserverLog?: TsServerLog,
 	/**
 	 *  Problems › TypeScript project errors: the project's own `tsc --watch` per root
 	 *  `tsconfig.json` reports the errors of files that are not open.
@@ -13977,8 +15250,8 @@ export type VcsConfirmationSettings = {
 	onPatchCreated?: string,
 };
 
-/**  The VCS that owns a worktree. This determines operation capabilities. */
-export type VcsKind = "git" | "jj";
+/**  The version control system holding a root. */
+export type VcsKind = "git" | "perforce" | "subversion" | "jj";
 
 /**
  *  Directory Mappings on top of repository detection. Paths are relative to the project
@@ -13996,8 +15269,8 @@ export type VcsRoot = {
 	/**  Worktree root. */
 	root: IpcPath,
 	kind: VcsKind,
-	unavailableReason: string | null,
-	workingCopy: JjWorkingCopy | null,
+	unavailableReason?: string | null,
+	workingCopy?: JjWorkingCopy | null,
 	/**  Root representing all mapped worktrees of the same Git repository in branch lists. */
 	branchRoot: IpcPath,
 	/**  Merge / rebase / cherry-pick / revert in progress. */
@@ -14018,6 +15291,8 @@ export type VcsRoot = {
 	hasRemotes?: boolean | null,
 	/**  Conflicts staged during the current operation that can be reopened. */
 	resolvedConflicts?: IpcPath[],
+	/**  The repository's worktree or git directory is missing or on an unmounted volume. */
+	unavailable?: boolean,
 };
 
 /**  Version Control (main page) and its sub-pages. */
@@ -14041,6 +15316,8 @@ export type VcsSettings = {
 	mappings?: VcsMappings,
 	/**  Settings › Version Control › GitHub: per-project GitHub CLI account selection. */
 	github?: GithubSettings,
+	/**  Settings › Version Control › Subversion. */
+	svn?: SvnSettings,
 };
 
 /**  The tool that creates a new Python environment in "Add Python Interpreter". */
@@ -14344,6 +15621,19 @@ export type XcodeFileSync =
 { kind: "generated"; dir: string; tool: string } | 
 /**  `files` (file names) are not named in `project`, a classic `.xcodeproj`. */
 { kind: "notInProject"; project: string; files: string[] };
+
+/**  What the background build for code insight did. */
+export type XcodeIndexBuild = 
+/**  Nothing to do: no xcode-build-server config, or DerivedData already has a build log. */
+{ kind: "notNeeded" } | 
+/**  Built; sourcekit-lsp restarted to read it. */
+{ kind: "built" } | 
+/**  Xcode is using the build folder: the build it makes (or made) serves instead. */
+{ kind: "xcodeBusy" } | 
+/**  Stopped from the task list, or the project closed. */
+{ kind: "cancelled" } | 
+/**  The build failed; what it compiled still serves, sourcekit-lsp restarted. */
+{ kind: "failed"; message: string };
 
 export type ZigSettings = {
 	/**  Directory holding the `zig` executable; empty = the one on `PATH`. */

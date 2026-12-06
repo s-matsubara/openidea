@@ -1,6 +1,7 @@
 /** Editor-side styling for LSP features (CodeMirror theme; tokens only). */
 import { EditorView } from "@codemirror/view";
 import {
+  FULL_ROW_PADDING,
   inlineBackground,
   inlineFramedFallback,
   inlineFramedModern,
@@ -81,7 +82,7 @@ const markdown = {
   ".tok-string, .tok-string2": { color: "var(--syn-string)" },
   ".tok-number, .tok-bool, .tok-atom": { color: "var(--syn-number)" },
   ".tok-typeName, .tok-className, .tok-namespace": { color: "var(--syn-type)" },
-  ".tok-comment": { color: "var(--syn-comment)", fontStyle: "italic" },
+  ".tok-comment": { color: "var(--syn-comment)", fontStyle: "var(--syn-comment-italic, var(--syn-comment-style))" },
   ".tok-meta, .tok-macroName": { color: "var(--syn-annotation)" },
   ".tok-propertyName": { color: "var(--syn-property)" },
   ".tok-variableName.tok-definition": { color: "var(--syn-function)" },
@@ -428,6 +429,9 @@ export const lspTheme = EditorView.theme({
     WebkitTextFillColor: "currentcolor",
     textDecoration: "underline",
     textUnderlineOffset: "2px",
+    // The pointer cursor only applies over the mark's box: grow the box to the row so the
+    // gap above and below the font hovers (and clicks, via posAtCoords) as the link too.
+    paddingBlock: FULL_ROW_PADDING,
     cursor: "pointer",
   },
   ".cm-lsp-occurrence, .cm-lsp-occurrence-tail": {
@@ -673,6 +677,8 @@ export const lspTheme = EditorView.theme({
   ".cm-sem-builtin.cm-sem-python-builtin": semanticStyle("python-builtin", "builtin"),
   ".cm-sem-go-builtin-function": semanticStyle("go-builtin-function", "builtin"),
   ".cm-sem-go-builtin-type": semanticStyle("go-builtin-type", "builtin"),
+  ".cm-sem-go-type": semanticStyle("go-type", "type"),
+  ".cm-sem-go-call": semanticStyle("go-call", "function-call"),
   ".cm-sem-static": { fontStyle: "var(--syn-static-italic, italic)" },
   ".cm-sem-property.cm-sem-static, .cm-sem-property.cm-sem-static *": {
     color: "var(--syn-static-property, var(--syn-property))",
@@ -698,6 +704,12 @@ export const lspTheme = EditorView.theme({
   // Deprecation wins over role effects, including static fields.
   ":is(.cm-content, .cm-openidea-stickyInner) .cm-sem-deprecated, :is(.cm-content, .cm-openidea-stickyInner) .cm-sem-deprecated *":
     { textDecoration: "line-through" },
+  // CLion's inactive preprocessor branches (clangd): the unused-code grey, over the syntax colours inside.
+  ".cm-content .cm-sem-inactive, .cm-content .cm-sem-inactive *": {
+    color: "var(--syn-inactive-code, var(--fg-unused, var(--fg-faint)))",
+    fontWeight: "normal",
+    fontStyle: "normal",
+  },
   // Semantic highlighting: after the base classes so a parameter's colour gives way, and over the
   // syntax highlighter's span inside.
   ...Object.fromEntries(

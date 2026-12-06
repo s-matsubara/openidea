@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { editorContributions, useShownLine, type EditorDocContext } from "@/editor/api";
 import { commands, emitLocalIdeEvent } from "@/platform/ipc";
 import { registerPreviewImageChanges } from "../previewImages";
+import { editorController } from "@/editor/core/controller";
 
 const { registerMarkdownLiveSource, useLiveMarkdown } = await import("./live");
 const { MarkdownEditor } = await import("./MarkdownEditor");
@@ -108,6 +109,19 @@ describe("Markdown Preview only", () => {
     read.mockResolvedValue({ status: "ok", data: svg(480) });
     act(() => useMarkdownModes.setState({ byTab: { t: "preview" } }));
     await vi.waitFor(() => expect(image().src).toBe(svg(480)));
+  });
+
+  it("reads the document path reported by the editor when a tab opens through a symlink", async () => {
+    const controller = editorController();
+    vi.spyOn(controller, "ensureSlot").mockResolvedValue({ ctx } as NonNullable<ReturnType<typeof controller.slotFor>>);
+
+    render(
+      <MarkdownEditor path="/p/CLAUDE.md" tabId="t">
+        <div />
+      </MarkdownEditor>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "H0" })).toBeInTheDocument();
   });
 
   it("scrolls to where the hidden editor's caret is sent, again on the same place", () => {

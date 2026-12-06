@@ -55,7 +55,7 @@ export function JjLog() {
           query={query}
           setQuery={setQuery}
           root={root.root}
-          unavailable={root.unavailableReason}
+          unavailable={root.unavailableReason ?? null}
         />
       ) : (
         <EmptyState>No Jujutsu repositories</EmptyState>

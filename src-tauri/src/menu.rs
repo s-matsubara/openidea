@@ -1405,6 +1405,7 @@ mod tests {
                     DYNAMIC_STATUS_BAR_WIDGETS,
                     DYNAMIC_FLUTTER_BUILD,
                     DYNAMIC_XCODE_BUILD,
+                    DYNAMIC_CMAKE_BUILD,
                     DYNAMIC_PLUGIN_TOOLS,
                     DYNAMIC_LAYOUTS
                 ],
@@ -1500,6 +1501,7 @@ mod tests {
                 "vcs.newWorktree",
                 "vcs.worktrees",
                 "gitSubmodules",
+                "subversion",
                 "|",
                 "vcs.showLog",
                 "gitPatch",
@@ -1535,6 +1537,7 @@ mod tests {
                 "file.exportSettings",
                 "file.importSettings",
                 "file.importJetBrainsSettings",
+                "file.importJetBrainsRecentProjects",
                 "file.syncSettings",
                 "file.togglePowerSave",
                 "macro.startRecording",

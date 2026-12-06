@@ -3,77 +3,112 @@ import { isSameOrInside } from "@/platform/paths";
 
 /** Loaded local images by absolute path (data URLs), shared by all previews. */
 const imageCache = new Map<string, Promise<string>>();
-const watchers = new Map<string, Set<() => void>>();
 const IMAGE_CACHE_LIMIT = 64;
 
+type ImageChangeListener = (changed: readonly string[]) => void;
+const listeners = new Set<ImageChangeListener>();
+let offFs: (() => void) | null = null;
+
+function matchesChanged(path: string, changed: readonly string[]): boolean {
+  return changed.some((entry) => isSameOrInside(path, entry));
+}
+
+function ensureWatching(): void {
+  offFs ??= onIdeEvent("fsChanged", (e) => {
+    const changed = [...e.created, ...e.modified, ...e.removed];
+    if (!changed.length) return;
+    for (const cached of [...imageCache.keys()]) {
+      if (matchesChanged(cached, changed)) imageCache.delete(cached);
+    }
+    for (const listener of [...listeners]) listener(changed);
+  });
+}
+
 export function imageUrl(path: string): Promise<string> {
-  let p = imageCache.get(path);
-  if (!p) {
-    p = call(commands.fsReadImage(path));
-    p.catch(() => {
-      if (imageCache.get(path) === p) imageCache.delete(path);
+  ensureWatching();
+  let pending = imageCache.get(path);
+  if (!pending) {
+    const request = call(commands.fsReadImage(path));
+    request.catch(() => {
+      if (imageCache.get(path) === request) imageCache.delete(path);
     });
     if (imageCache.size >= IMAGE_CACHE_LIMIT) imageCache.delete(imageCache.keys().next().value!);
-    imageCache.set(path, p);
+    imageCache.set(path, request);
+    pending = request;
   }
-  return p;
+  return pending;
 }
 
+/** Refresh previews outside watch roots on return, and when excluded folders change. */
 export function registerPreviewImageChanges(): () => void {
-  const invalidate = (path: string) => {
-    imageCache.delete(path);
-    for (const reload of watchers.get(path) ?? []) reload();
+  const notify = (changed: readonly string[]) => {
+    for (const cached of [...imageCache.keys()]) if (matchesChanged(cached, changed)) imageCache.delete(cached);
+    for (const listener of [...listeners]) listener(changed);
   };
-  const changed = (subtrees: string[], modified: string[] = []) => {
-    const files = new Set(modified);
-    for (const path of new Set([...imageCache.keys(), ...watchers.keys()])) {
-      if (files.has(path) || subtrees.some((dir) => isSameOrInside(path, dir))) invalidate(path);
-    }
-  };
-  const offFiles = onIdeEvent("fsChanged", ({ created, modified, removed }) =>
-    changed([...created, ...removed], modified),
-  );
-  const offDirs = onIdeEvent("excludedDirsChanged", ({ dirs }) => changed(dirs));
-  // Images outside the project's watch roots can be edited in another app.
-  const onFocus = () => {
-    imageCache.clear();
-    for (const path of watchers.keys()) invalidate(path);
-  };
+  const onFocus = () => notify([...imageCache.keys()]);
+  const off = onIdeEvent("excludedDirsChanged", ({ dirs }) => notify(dirs));
   window.addEventListener("focus", onFocus);
   return () => {
+    off();
     window.removeEventListener("focus", onFocus);
-    offFiles();
-    offDirs();
     imageCache.clear();
   };
 }
 
-/** Share each read and deliver only the newest result to a mounted image. */
-export function watchImageUrl(path: string, update: (url: string | null) => void): () => void {
-  let pending: Promise<string> | null;
-  const reload = () => {
-    const request = imageUrl(path);
-    pending = request;
-    request.then(
-      (url) => pending === request && update(url),
-      () => pending === request && update(null),
+/** Loads local preview images and reloads them whenever their disk paths change. */
+export function createPreviewImageLoader(
+  onLoad: (img: HTMLImageElement, url: string) => void,
+  onError: (img: HTMLImageElement) => void,
+) {
+  let active = true;
+  const groups = new Map<string, { imgs: HTMLImageElement[]; gen: number }>();
+  let off: (() => void) | null = null;
+
+  const apply = (
+    path: string,
+    group: { imgs: HTMLImageElement[]; gen: number },
+    targets: readonly HTMLImageElement[],
+  ) => {
+    const gen = group.gen;
+    imageUrl(path).then(
+      (url) => {
+        if (!active || group.gen !== gen) return;
+        for (const img of targets) onLoad(img, url);
+      },
+      () => {
+        if (!active || group.gen !== gen) return;
+        for (const img of targets) onError(img);
+      },
     );
   };
-  let listeners = watchers.get(path);
-  if (!listeners) {
-    imageCache.delete(path);
-    watchers.set(path, (listeners = new Set()));
-  }
-  listeners.add(reload);
-  reload();
-  return () => {
-    pending = null;
-    listeners.delete(reload);
-    if (!listeners.size) {
-      // Markdown rebinds its image elements synchronously after each source edit.
-      queueMicrotask(() => {
-        if (!listeners.size && watchers.get(path) === listeners) watchers.delete(path);
-      });
-    }
+
+  return {
+    load(img: HTMLImageElement, path: string) {
+      let group = groups.get(path);
+      if (!group) {
+        imageCache.delete(path);
+        group = { imgs: [], gen: 0 };
+        groups.set(path, group);
+        if (!off) {
+          ensureWatching();
+          const onChanged: ImageChangeListener = (changed) => {
+            for (const [watchedPath, watchedGroup] of groups) {
+              if (!matchesChanged(watchedPath, changed)) continue;
+              watchedGroup.gen++;
+              apply(watchedPath, watchedGroup, watchedGroup.imgs);
+            }
+          };
+          listeners.add(onChanged);
+          off = () => listeners.delete(onChanged);
+        }
+      }
+      group.imgs.push(img);
+      apply(path, group, [img]);
+    },
+    dispose() {
+      active = false;
+      off?.();
+      groups.clear();
+    },
   };
 }

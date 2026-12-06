@@ -316,6 +316,30 @@ pub struct SmartKeysSettings {
     pub insert_doc_stub: bool,
     /// Backspace › Unindent: `autoindent` (proper indent position) | `nearest` indent position | `none`.
     pub backspace_unindent: String,
+    /// The styles Cycle Identifier Case goes through.
+    pub cycle_case: CycleCaseSettings,
+}
+
+/// Editor › General › Smart Keys › Cycle Identifier Case: the styles the action goes through.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CycleCaseSettings {
+    /// `snake_case`
+    pub snake: bool,
+    /// `SCREAMING_SNAKE_CASE`
+    pub screaming: bool,
+    /// `kebab-case`
+    pub kebab: bool,
+    /// `camelCase`
+    pub camel: bool,
+    /// `PascalCase`
+    pub pascal: bool,
+}
+
+impl Default for CycleCaseSettings {
+    fn default() -> Self {
+        Self { snake: true, screaming: true, kebab: true, camel: true, pascal: true }
+    }
 }
 
 impl Default for SmartKeysSettings {
@@ -337,6 +361,7 @@ impl Default for SmartKeysSettings {
             smart_indent: true,
             insert_doc_stub: true,
             backspace_unindent: "autoindent".into(),
+            cycle_case: CycleCaseSettings::default(),
         }
     }
 }
@@ -378,6 +403,8 @@ impl Default for CodeEditingSettings {
 #[serde(default, rename_all = "camelCase")]
 pub struct InlayHintsSettings {
     pub types: bool,
+    /// Inferred variable and field types from the JavaScript and TypeScript servers (on, as in WebStorm).
+    pub js_ts_types: bool,
     pub parameters: bool,
     /// Hints of other kinds (chaining, closing labels…).
     pub other: bool,
@@ -413,6 +440,7 @@ impl Default for InlayHintsSettings {
     fn default() -> Self {
         Self {
             types: true,
+            js_ts_types: true,
             parameters: true,
             other: true,
             closing_labels: true,
@@ -684,6 +712,19 @@ mod folding_tests {
             let settings: FoldingSettings = serde_json::from_value(json).unwrap();
             assert_eq!(serde_json::to_value(settings).unwrap()["outlineVisibility"], mode);
         }
+    }
+}
+
+#[cfg(test)]
+mod inlay_hints_tests {
+    use super::InlayHintsSettings;
+
+    #[test]
+    fn existing_settings_enable_js_ts_type_hints_by_default() {
+        let settings: InlayHintsSettings = serde_json::from_str(r#"{"parameters":false}"#).unwrap();
+        assert!(settings.types);
+        assert!(settings.js_ts_types);
+        assert!(!settings.parameters);
     }
 }
 

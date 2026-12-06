@@ -38,11 +38,11 @@ import { softWrapActive } from "@/editor/core/cm/prefs";
 import { FindPanel, searchAgain, seedFind, type FindTarget } from "@/editor/core/view/FindBar";
 import { executeAction, getAction } from "@/platform/actions";
 import { auxiliaryWindow } from "@/platform/auxWindow";
-import { getContext, setContext } from "@/platform/context";
+import { setContext } from "@/platform/context";
 import { editorPrefs } from "@/platform/editorSettings";
 import { call, commands } from "@/platform/ipc";
 import { reducedMotion } from "@/platform/motion";
-import { bindingsFor, normalizeBinding, shortcutLabel, strokeOf } from "@/platform/keymap";
+import { bindingsFor, normalizeBinding, registerKeyClaim, shortcutLabel, strokeOf } from "@/platform/keymap";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { isVirtualUri } from "@/platform/virtualDocs";
@@ -110,8 +110,8 @@ import { useGitDiffEntries } from "./gitDiffEntries";
 import { diffAnnotations } from "./diffAnnotations";
 import { setAllInOneDiff } from "./allInOneDiff";
 import { openJjChangeDiff } from "./jjDiffInput";
-import { annotationsShown, blameSlot, toggleAnnotations, toggleJjAnnotations } from "./blame";
-import { diffBlameTarget } from "./diffBlame";
+import { annotationsShown, blameSlot, toggleJjAnnotations } from "./blame";
+import { diffBlamePane, toggleDiffBlame } from "./diffBlame";
 import { changedChainNeighbour } from "./diffNavigation";
 import { movedCodeHighlights } from "./movedCode";
 import {
@@ -136,7 +136,8 @@ import {
 } from "./stagedDocument";
 import { baseName, effectiveKind, stripSlash } from "./model";
 import { errorMessage, logConsole, readWorkingText, runOp, saveAll } from "./ops";
-import { refreshNow, repoOf, useVcs } from "./store";
+import { annotateLabel, refreshNow, repoOf, useVcs } from "./store";
+import { hasIndex } from "./staging";
 import styles from "./DiffEditor.module.css";
 
 /** Commands of the focused diff viewer (diff.* actions, vcs.nextChange / prevChange). */
@@ -491,7 +492,9 @@ function TwoPaneDiff({
   const input_ = input.data as DiffData;
   // Read by the panes' listeners, which outlive a render.
   const inputKey = useRef(input.key);
-  inputKey.current = input.key;
+  useLayoutEffect(() => {
+    inputKey.current = input.key;
+  });
   // Swap Sides shows the request's sides the other way round; another request starts unswapped.
   const [swappedFor, setSwappedFor] = useState<DiffData | null>(null);
   // The one-side viewer puts its only editable document into the unified editor. A deleted
@@ -548,7 +551,8 @@ function TwoPaneDiff({
   const viewMode: DiffMode = single ? "unified" : opts.mode;
   /** Side-by-side panes padded to line up; a fitted block always is (its host scrolls, not the panes). */
   const aligned = fit || opts.alignChanges;
-  const [lang, setLang] = useState<Extension | null>(null);
+  const [loadedLang, setLang] = useState<Extension | null>(null);
+  const lang = gitlink ? NO_LANGUAGE : loadedLang;
   const [chunkInfo, setChunkInfo] = useState({ count: 0, current: -1, moves: 0, whitespaceOnly: false });
   const [busy, setBusy] = useState(false);
   const editingIndex = useRef(false);
@@ -556,6 +560,7 @@ function TwoPaneDiff({
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   useEmbeddedStagedSave(!!data.embedded, indexDoc, rootRef);
+  const findEscapeRef = useRef<() => boolean>(() => false);
   const viewsRef = useRef<Views | null>(null);
   const staticsRef = useRef(staticsFor);
   const focusedSide = useRef<Side>("b");
@@ -566,7 +571,9 @@ function TwoPaneDiff({
   const contextKey = JSON.stringify(data.context ?? null);
   const annotationsKey = JSON.stringify(data.annotations ?? null);
   const dataRef = useRef(data);
-  dataRef.current = data;
+  useLayoutEffect(() => {
+    dataRef.current = data;
+  });
   /** Diff viewer providers' contributions for this diff (`registerDiffViewerProvider`). */
   const [contribs, setContribs] = useState<DiffViewerContribution[]>(NO_CONTRIBUTIONS);
   const viewerRef = useRef<DiffViewerHost | null>(null);
@@ -582,9 +589,11 @@ function TwoPaneDiff({
 
   // A host that picks the layout (the all-in-one diff's toolbar) switches it in place.
   const asked = input_.mode;
-  useEffect(() => {
+  const [lastAsked, setLastAsked] = useState(asked);
+  if (asked !== lastAsked) {
+    setLastAsked(asked);
     if (asked) setOptsState((o) => (o.mode === asked ? o : { ...o, mode: asked }));
-  }, [asked]);
+  }
   const setOpts = (patch: Partial<DiffViewOptions>) =>
     setOptsState((o) => {
       const next = { ...o, ...patch };
@@ -663,10 +672,7 @@ function TwoPaneDiff({
   }, [attached, statics]);
   useEffect(() => {
     if (firstLine === undefined) return;
-    if (gitlink) {
-      setLang(() => NO_LANGUAGE);
-      return;
-    }
+    if (gitlink) return;
     let alive = true;
     void languageFor(path, firstLine).then((l) => alive && setLang(() => l ?? NO_LANGUAGE));
     return () => {
@@ -716,9 +722,13 @@ function TwoPaneDiff({
   const softWrap = opts.softWrap ?? editorSoftWrap;
   const wrapSlot = useMemo(() => new Compartment(), []);
   const softWrapRef = useRef(softWrap);
-  softWrapRef.current = softWrap;
+  useLayoutEffect(() => {
+    softWrapRef.current = softWrap;
+  });
   const toggleSoftWrapRef = useRef(() => {});
-  toggleSoftWrapRef.current = () => setOpts({ softWrap: !softWrapRef.current });
+  useLayoutEffect(() => {
+    toggleSoftWrapRef.current = () => setOpts({ softWrap: !softWrapRef.current });
+  });
 
   useEffect(() => {
     const host = hostRef.current;
@@ -731,7 +741,9 @@ function TwoPaneDiff({
 
   // Read when the views are built; toggling it later goes through `setSync`.
   const syncScroll = useRef(opts.syncScroll);
-  syncScroll.current = opts.syncScroll;
+  useLayoutEffect(() => {
+    syncScroll.current = opts.syncScroll;
+  });
 
   // (Re)build the CodeMirror views.
   useEffect(() => {
@@ -837,7 +849,7 @@ function TwoPaneDiff({
       changedRanges,
       wrapSlot.of(softWrapRef.current ? EditorView.lineWrapping : []),
       // Esc closes the find bar before it collapses the selection (a found match); open popups go first.
-      Prec.high(keymap.of([{ key: "Escape", run: () => findEscape.current() }])),
+      Prec.high(keymap.of([{ key: "Escape", run: () => findEscapeRef.current() }])),
       lang,
       blameSlot(),
       att?.extension ?? [],
@@ -1287,9 +1299,10 @@ function TwoPaneDiff({
       const request = {};
       navigation.current = request;
       try {
+        // The chain contains the original requests, even when the viewer reverses the sides.
         const neighbour = skipUnchangedFiles
-          ? await changedChainNeighbour(data, dir, opts.ignore)
-          : chainNeighbour(data, dir);
+          ? await changedChainNeighbour(input_, dir, opts.ignore)
+          : chainNeighbour(input_, dir);
         if (navigation.current !== request || !neighbour) return;
         try {
           await indexDoc?.save();
@@ -1303,7 +1316,7 @@ function TwoPaneDiff({
         if (navigation.current === request) navigation.current = null;
       }
     },
-    [data, opts.ignore, onNeighbour, indexDoc, skipUnchangedFiles],
+    [input_, opts.ignore, onNeighbour, indexDoc, skipUnchangedFiles],
   );
   useEffect(() => {
     if (!navHint) return;
@@ -1312,7 +1325,7 @@ function TwoPaneDiff({
   }, [navHint]);
 
   const step = useCallback(
-    (dir: 1 | -1) => {
+    function stepChanges(dir: 1 | -1) {
       const views = viewsRef.current;
       if (!views) return;
       // Navigate in the focused pane of a side-by-side diff.
@@ -1323,7 +1336,7 @@ function TwoPaneDiff({
       const start = (c: Chunk) => (onA ? c.fromA : c.fromB);
       const more = dir === 1 ? chunks.some((c) => start(c) > head) : chunks.some((c) => start(c) < head);
       if (!more) {
-        const neighbour = chainNeighbour(data, dir);
+        const neighbour = chainNeighbour(input_, dir);
         if (!neighbour) return;
         if (pendingFile.current === dir) {
           pendingFile.current = 0;
@@ -1349,7 +1362,7 @@ function TwoPaneDiff({
           v.focus();
           const scroller = views.merge && !views.panes ? views.merge.dom : v.scrollDOM;
           v.requestMeasure({
-            key: step,
+            key: stepChanges,
             read: () => {
               const documentTop = v.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
               const caret = v.coordsAtPos(v.state.selection.main.head);
@@ -1378,7 +1391,7 @@ function TwoPaneDiff({
       }
       updateChunkInfo();
     },
-    [updateChunkInfo, data, openNeighbour],
+    [updateChunkInfo, input_, openNeighbour],
   );
 
   // A file-backed side is the source; for a diff of revisions (Git Log, Compare) the
@@ -1497,7 +1510,6 @@ function TwoPaneDiff({
   // Find (⌘F / ⌘R / ⌘G): the editor's find bar over the focused side.
   const [find, setFind] = useState<{ side: Side; replace: boolean; seq: number } | null>(null);
   const findWatchers = useRef<Record<Side, Set<ViewUpdateFn>>>({ a: new Set(), b: new Set() });
-  const findEscape = useRef<() => boolean>(() => false);
   /** The side the bar searches (the last one, once closed: closing clears its highlights). */
   const findSide = useRef<Side>("b");
   const findOpen = useRef(false);
@@ -1544,11 +1556,13 @@ function TwoPaneDiff({
     setFind(null);
     viewOf(findSide.current)?.focus();
   };
-  findEscape.current = () => {
-    if (!findOpen.current) return false;
-    closeFind();
-    return true;
-  };
+  useLayoutEffect(() => {
+    findEscapeRef.current = () => {
+      if (!findOpen.current) return false;
+      closeFind();
+      return true;
+    };
+  });
   /** Select Opposite Diff Pane (⌃⇧⇥): the other side keeps its own caret, as in IDEA. */
   const focusOpposite = () => {
     const views = viewsRef.current;
@@ -1612,6 +1626,17 @@ function TwoPaneDiff({
     e.preventDefault();
     e.stopPropagation();
   };
+
+  // In the diff dialog the global Find would open the bar of the editor tab behind it: keep the keys here.
+  useEffect(() => {
+    if (!data.embedded) return;
+    return registerKeyClaim((e, stroke) => {
+      if (!(e.target instanceof Node) || !rootRef.current?.contains(e.target)) return false;
+      return ["find.inFile", "find.replaceInFile", "find.next", "find.previous"].some((id) =>
+        bindingsFor(id).some((b) => normalizeBinding(b) === stroke),
+      );
+    });
+  }, [data.embedded]);
 
   /** ⌃⌘→ / ⌃⌘←: the change at the caret applied toward the other, editable side. */
   const applyChange = (source: "a" | "b") => {
@@ -1746,7 +1771,7 @@ function TwoPaneDiff({
     ]);
   };
   /** Annotate a pane at its own revision. */
-  const blameItems = (pane: DiffViewerPane) => {
+  const blameItems = (viewer: DiffViewerHost, pane: DiffViewerPane) => {
     const side = pane.side === "left" ? left : right;
     if ("jjBlame" in side) {
       const target = side.jjBlame;
@@ -1759,14 +1784,12 @@ function TwoPaneDiff({
           ]
         : [];
     }
-    const target = diffBlameTarget(side, path, !!getContext().vcsAvailable);
+    const target = diffBlamePane(viewer, pane);
     if (!target) return [];
-    const view = pane.view;
-    const text = target.revision ? view.state.doc.toString() : undefined;
     return [
       {
-        label: annotationsShown(view) ? "Close Annotations" : "Annotate with Git Blame",
-        run: () => void toggleAnnotations(view, target.path, text, target.revision),
+        label: annotationsShown(target.view) ? "Close Annotations" : annotateLabel(target.path),
+        run: () => void toggleDiffBlame(target),
       },
     ];
   };
@@ -1808,7 +1831,7 @@ function TwoPaneDiff({
     const groups = [
       ...(hit ? contribs.map((c) => c.contextMenuItems?.({ side: hit.side, line }) ?? []) : []),
       inclusion,
-      blameItems(pane),
+      blameItems(viewer, pane),
     ].filter((g) => g.length);
     if (!groups.length) return;
     e.preventDefault();
@@ -1882,7 +1905,8 @@ function TwoPaneDiff({
       : null;
   const canStage = indexSide
     ? canStageIndex
-    : editableB && isWorktree(right) && left.type === "rev" && !!useVcs.getState().root;
+    : // Git's index: a working copy of another system has none.
+      editableB && isWorktree(right) && left.type === "rev" && !!useVcs.getState().root && hasIndex(path);
   const hasSource = !!source;
 
   const paneTitle = (s: DiffSide): PaneTitle => {
@@ -1934,14 +1958,14 @@ function TwoPaneDiff({
           size="small"
           onClick={() => step(1)}
         />
-        {data.chain && (
+        {input_.chain && (
           <>
             <IconButton
               icon="arrow-left"
               title="Compare Previous File"
               shortcut={shortcutLabel("diff.prevFile")}
               size="small"
-              disabled={!chainNeighbour(data, -1)}
+              disabled={!chainNeighbour(input_, -1)}
               onClick={() => file(-1)}
             />
             <IconButton
@@ -1949,7 +1973,7 @@ function TwoPaneDiff({
               title="Compare Next File"
               shortcut={shortcutLabel("diff.nextFile")}
               size="small"
-              disabled={!chainNeighbour(data, 1)}
+              disabled={!chainNeighbour(input_, 1)}
               onClick={() => file(1)}
             />
           </>

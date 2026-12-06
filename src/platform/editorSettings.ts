@@ -113,7 +113,10 @@ export function lineCommentStyleFor(
   };
 }
 
+export const MAX_CODE_INSIGHT_FILE_SIZE_MB = 50;
+
 export const EDITOR_EXTRA_DEFAULTS = {
+  maxCodeInsightFileSizeMb: 5,
   customSchemes: {} as CustomColorSchemes,
   colorOverrides: {} as Record<string, Record<string, TextAttributesOverride>>,
   /** Color Scheme › Language Defaults › Semantic highlighting (rainbow locals / parameters). */
@@ -234,6 +237,8 @@ export const EDITOR_EXTRA_DEFAULTS = {
     smartIndent: true,
     insertDocStub: true,
     backspaceUnindent: "autoindent",
+    /** The styles Cycle Identifier Case goes through. */
+    cycleCase: { snake: true, screaming: true, kebab: true, camel: true, pascal: true },
   },
   codeEditing: {
     highlightUsages: true,
@@ -247,6 +252,7 @@ export const EDITOR_EXTRA_DEFAULTS = {
   },
   inlay: {
     types: true,
+    jsTsTypes: true,
     parameters: true,
     other: true,
     closingLabels: true,
@@ -351,6 +357,10 @@ export function fontWeightVars(main: unknown, bold: unknown): Record<"--fw-code"
 
 export function validateEditorExtras(raw: unknown): EditorExtras {
   const out = coerceLike(raw, EDITOR_EXTRA_DEFAULTS);
+  const limit = out.maxCodeInsightFileSizeMb;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CODE_INSIGHT_FILE_SIZE_MB) {
+    out.maxCodeInsightFileSizeMb = EDITOR_EXTRA_DEFAULTS.maxCodeInsightFileSizeMb;
+  }
   if (!["active", "all"].includes(out.general.wheelZoomScope)) out.general.wheelZoomScope = "active";
   if (!["ask", "always", "never"].includes(out.autoImport.importsOnPaste)) out.autoImport.importsOnPaste = "ask";
   if (!["above", "caret", "trim"].includes(out.smartKeys.linePasteMode)) out.smartKeys.linePasteMode = "above";

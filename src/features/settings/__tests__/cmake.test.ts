@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { validateSettings } from "../model/schema";
-import { DEFAULT_CMAKE_PROFILE } from "@/platform/cmakeSettings";
+import { DEFAULT_CMAKE_PROFILE, resolveCMakeProfile } from "@/platform/cmakeSettings";
 
 describe("CMake settings", () => {
   it("preserves absent and explicitly empty profiles", () => {
     expect(validateSettings({}).cmake).toEqual({});
     expect(validateSettings({ cmake: { profiles: [] } }).cmake.profiles).toEqual([]);
+  });
+  it("keeps the preset choices and drops malformed ones", () => {
+    expect(
+      validateSettings({ cmake: { ignorePresets: true, enabledPresets: ["dev", 3], activeProfile: "dev" } }).cmake,
+    ).toEqual({ ignorePresets: true, enabledPresets: ["dev"], activeProfile: "dev" });
+    expect(validateSettings({ cmake: { ignorePresets: "yes" } }).cmake).toEqual({});
   });
   it("preserves argument arrays and drops malformed argument values", () => {
     const cmakeArgs = ["-DMESSAGE=two words", '-DQUOTE="hello"', ""];
@@ -43,4 +49,16 @@ describe("CMake settings", () => {
       },
     ]);
   });
+});
+
+it("resolves optional IPC profiles with host defaults while preserving preset choices", () => {
+  expect(resolveCMakeProfile({})).toEqual({ ...DEFAULT_CMAKE_PROFILE, preset: undefined });
+  const profile = {
+    ...DEFAULT_CMAKE_PROFILE,
+    name: "Release",
+    buildType: "",
+    enabled: false,
+    preset: { configure: "release" },
+  };
+  expect(resolveCMakeProfile(profile)).toEqual(profile);
 });

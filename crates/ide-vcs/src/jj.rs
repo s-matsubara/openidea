@@ -539,6 +539,7 @@ pub(crate) fn annotate(repo: &crate::Repo, path: &Path, commit: &str, text: &str
             time_ms: time.parse().unwrap_or_default(),
             summary,
             origin_path: None,
+            origin_line: None,
         });
     }
     let fileset = format!("file:{}", serde_json::to_string(rel).unwrap());

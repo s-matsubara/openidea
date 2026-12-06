@@ -10,8 +10,15 @@ import { useBuildPresentation } from "@/platform/projectPresentation";
 import { attachedProjectOf, currentDetectedRoots, currentRoots } from "@/platform/projectRoots";
 import { isVirtualUri } from "@/platform/virtualDocs";
 import type { MenuItem } from "@/ui";
-import { menuGroupItems, gitMenuItems, toolWindowService, type MenuGroupContext } from "@/workbench/contributions";
+import {
+  menuGroupItems,
+  gitMenuItems,
+  toolWindowService,
+  vcsMenuLabel,
+  type MenuGroupContext,
+} from "@/workbench/contributions";
 import type { FolderRole } from "@/platform/languageSettings";
+import { canAddAsLibrary, isLibraryNode, openAddAsLibraryDialog } from "./addLibrary";
 import { directoryRole, markDirectory } from "./markDirectory";
 import { fileColorMenu } from "./fileColor";
 import type { ProjectNode } from "./model";
@@ -42,7 +49,7 @@ import {
 } from "./operations";
 import { canDownload } from "./download";
 import { isSameOrInside } from "./paths";
-import { useProjectTree } from "./store";
+import { isUnavailablePath, useProjectTree } from "./store";
 import { tx, txPart } from "@/platform/i18n";
 import { isJjPath } from "@/features/vcs/store";
 import { gitEnabled } from "@/platform/gitEnabled";
@@ -196,6 +203,22 @@ export function contextMenuItems(nodes: ProjectNode[], at: MenuPoint = "center")
       nodes.filter((n) => !n.group),
       at,
     );
+  if (nodes.some((n) => isUnavailablePath(n.path))) {
+    const real = nodes.filter((n) => !n.group && !n.placeholder);
+    if (!real.length) return [];
+    const items: Entry[] = [
+      copyPathItem(real, at, false),
+      { kind: "separator" },
+      {
+        id: "reload",
+        label: "Reload from Disk",
+        icon: "refresh",
+        shortcut: keyLabel("project.reloadFromDisk"),
+        run: () => void reloadFromDisk(real),
+      },
+    ];
+    return items.filter((i): i is MenuItem => !!i);
+  }
   const lead = nodes[0] ?? null;
   const single = nodes.length === 1 ? lead : null;
   const nonRoot = nodes.filter((n) => !n.root);
@@ -398,7 +421,7 @@ export function contextMenuItems(nodes: ProjectNode[], at: MenuPoint = "center")
     push(
       submenu(
         "git",
-        "Git",
+        vcsMenuLabel(nodes.map((n) => n.path)),
         [
           // Shared with the editor and editor tab menus (IDEA keeps the per-menu groups in sync).
           ...gitMenuItems({
@@ -453,6 +476,8 @@ export function contextMenuItems(nodes: ProjectNode[], at: MenuPoint = "center")
         shortcut: isModuleNode(single) ? keyLabel("project.open") : undefined,
       }),
     );
+  if (inProject && single && isLibraryNode(single))
+    push(delegated("file.projectStructure", "libraries", "Open Library Settings", { icon: "project-structure" }));
 
   push({ kind: "separator" });
 
@@ -491,6 +516,13 @@ export function contextMenuItems(nodes: ProjectNode[], at: MenuPoint = "center")
       ],
     });
   }
+  if (inProject && canAddAsLibrary(nodes))
+    push({
+      id: "addAsLibrary",
+      label: "Add as Library…",
+      icon: "library",
+      run: () => openAddAsLibraryDialog(nodes),
+    });
   if (inProject && single && !single.root && !single.placeholder && !single.group) {
     const color = fileColorMenu(single.path, single.dir);
     if (color) push(color);

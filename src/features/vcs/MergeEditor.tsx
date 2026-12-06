@@ -18,6 +18,7 @@ import { firstLineOf, languageFor, viewerBase } from "./cm";
 import { ideaDiffConfig } from "./diffOptions";
 import { confirmDialog } from "./dialogs";
 import { focusedDiffNavigator, setFocusedDiffNavigator, type DiffNavigator } from "./diffNavigator";
+import { bindDividerWheel } from "./diffScroll";
 import { mergeDividers } from "./mergeDividers";
 import { syncMergeScroll } from "./mergeScroll";
 import { mergeTitles } from "./conflicts";
@@ -61,7 +62,7 @@ import {
 import { MergeFooter, MergeToolbar } from "./MergeToolbar";
 import { baseName } from "./model";
 import { errorMessage, runOp, writeFileText } from "./ops";
-import { refreshNow } from "./store";
+import { refreshNow, repoOf, vcsKindOf } from "./store";
 import styles from "./MergeEditor.module.css";
 
 import { JjMergeEditor } from "./JjMergeEditor";
@@ -131,6 +132,8 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
   const theirsRef = useRef<HTMLDivElement>(null);
   const leftDividerRef = useRef<HTMLDivElement>(null);
   const rightDividerRef = useRef<HTMLDivElement>(null);
+  const leftHandleRef = useRef<HTMLDivElement>(null);
+  const rightHandleRef = useRef<HTMLDivElement>(null);
   const resultView = useRef<EditorView | null>(null);
   const oursView = useRef<EditorView | null>(null);
   const theirsView = useRef<EditorView | null>(null);
@@ -244,10 +247,14 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
     }
     // Scroll the three panes together, lined up through their changes.
     const stopSync = syncMergeScroll({ ours, result, theirs });
+    const stopWheel = [leftHandleRef.current, rightHandleRef.current].map((handle) =>
+      handle ? bindDividerWheel(handle, result) : undefined,
+    );
     const left = leftDividerRef.current;
     const right = rightDividerRef.current;
     const stopDividers = left && right ? mergeDividers({ ours, result, theirs }, { left, right }) : () => {};
     return () => {
+      stopWheel.forEach((stop) => stop?.());
       stopSync();
       stopDividers();
       ours.destroy();
@@ -297,13 +304,14 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
     await editorService().closeInput?.(input.key);
   };
 
-  /** Saves the edited merge result as text and stages it. */
+  /** Saves the edited merge result as text and marks the conflict resolved (`git add`, `svn resolve`). */
   const writeResolved = async (text: string) => {
     const ok = await runOp(
       tx`Resolve ${baseName(path)}`,
       async () => {
         await writeFileText(path, text, { save: true, exact: true });
-        await call(commands.vcsStage([path]));
+        // Git stages the result; another system marks the file resolved (`svn resolve`).
+        await call(vcsKindOf(repoOf(path)) === "git" ? commands.vcsStage([path]) : commands.vcsMarkResolved([path]));
         return true;
       },
       { success: tx`${baseName(path)}: conflicts resolved` },
@@ -680,7 +688,7 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
               onContextMenu={(e) => oursView.current && showSideMenu(e, oursView.current, "left")}
             />
           </SplitPanel>
-          <SplitHandle className={styles.divider} aria-label={tx("Resize left merge pane")}>
+          <SplitHandle elementRef={leftHandleRef} className={styles.divider} aria-label={tx("Resize left merge pane")}>
             <div ref={leftDividerRef} className={styles.band} aria-hidden />
           </SplitHandle>
           <SplitPanel id={`${paneId}-result`} role="region" aria-label={resultTitle} minSize="24%" defaultSize="40%">
@@ -691,7 +699,11 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
               onContextMenu={(e) => resultView.current && showResultMenu(e, resultView.current)}
             />
           </SplitPanel>
-          <SplitHandle className={styles.divider} aria-label={tx("Resize right merge pane")}>
+          <SplitHandle
+            elementRef={rightHandleRef}
+            className={styles.divider}
+            aria-label={tx("Resize right merge pane")}
+          >
             <div ref={rightDividerRef} className={styles.band} aria-hidden />
           </SplitHandle>
           <SplitPanel
