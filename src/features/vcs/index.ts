@@ -21,8 +21,8 @@ import {
   registerTitleItem,
   registerToolWindow,
 } from "@/workbench/contributions";
-import { executeAction, registerActions } from "@/platform/actions";
-import { getContext } from "@/platform/context";
+import { provideRevisionComparisonService } from "@/workbench/gitActions";
+import { executeAction, getAction, isActionEnabled, registerActions } from "@/platform/actions";
 import { lazyComponent } from "@/ui";
 import { commitWindowFocused, registerVcsActions } from "./actions";
 import { installChangelists } from "./changelists";
@@ -34,7 +34,13 @@ import {
   comparisonPaneIds,
   type BranchComparisonData,
 } from "./CompareBranches";
-import { controlLabel, controlOperation, inProgress, installOperationNoticeExpiry } from "./operations";
+import {
+  controlLabel,
+  controlOperation,
+  inProgress,
+  installOperationNoticeExpiry,
+  openGitRevisionComparison,
+} from "./operations";
 import { annotationsShown, blameSlot } from "./blame";
 import { activateRevisionAnnotations } from "./annotateRevisionProvider";
 import { inlineBlame } from "./inlineBlame";
@@ -52,7 +58,7 @@ import { activateDiffViewer } from "./diffViewer";
 import { installDiffEditorHost } from "./DiffWindow";
 import { VcsDialogHost } from "./dialogs";
 import { installCloneHandoff } from "./clone";
-import { changeMarkers } from "./gutter";
+import { changeMarkers, hasLinkedHistory } from "./gutter";
 import { installHunkPopup } from "./HunkPopup";
 import { LOCAL_HISTORY_KIND } from "./localHistoryKind";
 import { DIRECTORY_COMPARE_KIND, directoryCompareTitle, type DirectoryCompareData } from "./directoryCompareKind";
@@ -73,6 +79,7 @@ import { MergeRebaseWidget } from "./MergeRebaseWidget";
 import { installFileConfirmations } from "./confirmations";
 import { installIncomingCheck } from "./incoming";
 import { closeLogTab, installGitLog, selectGitTab, useGitLog } from "./logStore";
+import { installSvnToolWindow } from "./svnWorkingCopies";
 import {
   currentRepoRoot,
   isJjPath,
@@ -263,6 +270,7 @@ function registerGitContributions(): () => void {
     trackCommitWindow(),
     registerVcsToolWindow(),
     installVcsArgContext(),
+    provideRevisionComparisonService(openGitRevisionComparison),
   ];
   return () => disposers.reverse().forEach((d) => d());
 }
@@ -422,6 +430,7 @@ export function activate(): () => void {
     installOperationNoticeExpiry(() => resolvedNoticeRepo),
     installRootSync(),
     installGitLog(),
+    installSvnToolWindow(),
     installDiagnosticsTracking(),
     installCommitChecks(),
     useTodoSettings.subscribe(() => {
@@ -547,11 +556,18 @@ export function activate(): () => void {
       items: (_menu, { paths: [path] }) => {
         if (!path) return [];
         const jj = isJjPath(path);
-        if (!jj && !getContext().vcsAvailable) return [];
+        const action = getAction("vcs.annotate");
+        if (!jj && (!action || !isActionEnabled(action, undefined, path))) return [];
         const shown = editorsFor(path).some((h) => annotationsShown(h.view));
         return [
           {
-            label: shown ? "Close Annotations" : jj ? "Annotate with Jujutsu Blame" : annotateLabel(path),
+            label: shown
+              ? "Close Annotations"
+              : jj
+                ? "Annotate with Jujutsu Blame"
+                : editorsFor(path).some(({ view }) => hasLinkedHistory(view.state))
+                  ? "Annotate with Git Blame"
+                  : annotateLabel(path),
             run: () => void executeAction(jj ? "vcs.jjAnnotate" : "vcs.annotate", path),
           },
         ];

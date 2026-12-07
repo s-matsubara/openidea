@@ -194,7 +194,7 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
       resolveAutomatically: (index) => change(index, { type: "auto", side: "base" }),
     };
     const side = (which: MergeSide): Extension[] => [
-      viewerBase({ readOnly: true }),
+      viewerBase({ readOnly: true, path }),
       lang,
       blameSlot(),
       EditorView.updateListener.of((u) => {
@@ -213,7 +213,7 @@ function GitMergeEditor({ input }: { input: EditorInput }) {
       doc: start.text,
       parent: resultRef.current,
       extensions: [
-        viewerBase({ readOnly: false }),
+        viewerBase({ readOnly: false, path }),
         history(),
         keymap.of(historyKeymap),
         mergeField.init(() => start.changes),

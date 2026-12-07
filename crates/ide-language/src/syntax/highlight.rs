@@ -540,6 +540,18 @@ client = { ip = '10.0.0.1', ready = false }
                 ],
             ),
             (
+                "odin",
+                "package main\nimport \"core:fmt\"\n// hi\nmain :: proc() {\n    x: u32 = 42\n    fmt.println(x)\n}\n",
+                &[
+                    ("package", K::Keyword),
+                    ("\"core:fmt\"", K::String),
+                    ("// hi", K::Comment),
+                    ("proc", K::Keyword),
+                    ("42", K::Number),
+                    ("u32", K::Builtin),
+                ],
+            ),
+            (
                 "nix",
                 "{ pkgs ? import <nixpkgs> {} }:\n# hi\nlet x = 1; in pkgs.mkShell { name = \"dev\"; }\n",
                 &[

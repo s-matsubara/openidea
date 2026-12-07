@@ -6,6 +6,7 @@ import { changeMarkers, editorHunks, setHunkPopupHooks, showHunkPopup } from "..
 import { useVcs } from "../store";
 
 const read = vi.hoisted(() => vi.fn());
+const linked = vi.hoisted(() => vi.fn(async () => false));
 const staging = vi.hoisted(() => ({ enabled: false }));
 vi.mock("../staging", async (original) => ({
   ...(await original<typeof import("../staging")>()),
@@ -15,7 +16,7 @@ vi.mock("@/platform/ipc", async (original) => ({
   ...(await original<typeof import("@/platform/ipc")>()),
   isTauri: () => true,
   call: (promise: Promise<unknown>) => promise,
-  commands: { vcsLineHunks: (path: string) => read(path) },
+  commands: { vcsLineHunks: (path: string) => read(path), vcsLinkedFileHasHistory: linked },
 }));
 const hunk: LineHunk = { kind: "modified", start: 0, lines: 1, oldStart: 0, oldLines: 1, oldText: "parent\n" };
 const jjRoot: VcsRoot = {
@@ -42,9 +43,10 @@ const editor = (path = "/git/jj/file") => {
 beforeEach(() => {
   vi.useFakeTimers();
   staging.enabled = false;
+  linked.mockClear();
   read.mockReset().mockResolvedValue([hunk]);
   views = [];
-  useVcs.setState({ available: false, kinds: { "/git/jj": "jj" }, jjRoots: [jjRoot] });
+  useVcs.setState({ roots: [], available: false, kinds: { "/git/jj": "jj" }, jjRoots: [jjRoot] });
 });
 afterEach(() => {
   for (const view of views) view.destroy();
@@ -94,7 +96,7 @@ it("discards in-flight results when a buffer or root changes", async () => {
   expect(editorHunks(view.state)).toEqual([]);
 });
 it("keeps Git fetches and popup hooks with jj read-only popup hooks in mixed roots", async () => {
-  useVcs.setState({ available: true, kinds: { "/git": "git", "/git/jj": "jj" } });
+  useVcs.setState({ roots: ["/git"], available: true, kinds: { "/git": "git", "/git/jj": "jj" } });
   const git = editor("/git/file");
   const jj = editor();
   await vi.advanceTimersByTimeAsync(40);
@@ -113,5 +115,6 @@ it("keeps jj markers on their snapshot backend when Git staging is enabled", asy
   const view = editor();
   await vi.advanceTimersByTimeAsync(40);
   expect(read).toHaveBeenCalledExactlyOnceWith("/git/jj/file");
+  expect(linked).not.toHaveBeenCalled();
   expect(editorHunks(view.state)).toHaveLength(1);
 });

@@ -49,3 +49,28 @@ fn ordinary_git_and_unversioned_discovery_keep_their_capabilities() {
     backend.stage(std::slice::from_ref(&file)).unwrap();
     assert!(backend.status().unwrap().iter().any(|s| s.staged.is_some()));
 }
+
+#[test]
+fn git_branch_creation_rejects_colocated_jj_before_switching_head() {
+    let Some(exe) = ide_vcs::detected_jj_executable() else {
+        eprintln!("skipped: install jj or set OPENIDEA_JJ");
+        return;
+    };
+    let exe = exe.to_string_lossy();
+    let dir = tempfile::tempdir().unwrap();
+    run(&exe, dir.path(), &["git", "init", "--colocate"]);
+    run(&exe, dir.path(), &["config", "set", "--repo", "user.name", "Test"]);
+    run(&exe, dir.path(), &["config", "set", "--repo", "user.email", "17187820+s-matsubara@users.noreply.github.com"]);
+    run(&exe, dir.path(), &["config", "set", "--repo", "signing.behavior", "drop"]);
+    std::fs::write(dir.path().join("a.txt"), "initial\n").unwrap();
+    run(&exe, dir.path(), &["commit", "-m", "initial"]);
+    let repo = Repo::discover(dir.path()).unwrap().unwrap();
+    repo.set_execution_allowed(true);
+    let head = std::fs::read(dir.path().join(".git/HEAD")).unwrap();
+    for create in [false, true] {
+        let error = repo.checkout_with("must-not-exist", create, &ide_vcs::CheckoutOptions::default()).unwrap_err();
+        assert!(error.message.contains("Git operations are disabled"), "{error:?}");
+        assert_eq!(std::fs::read(dir.path().join(".git/HEAD")).unwrap(), head);
+        assert!(!dir.path().join(".git/refs/heads/must-not-exist").exists());
+    }
+}

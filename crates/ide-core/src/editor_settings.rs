@@ -87,6 +87,8 @@ pub struct EditorAppearanceSettings {
     pub indent_guides: bool,
     /// Colour indent guides by depth (`--syn-rainbow-*`), while `indent_guides` is on.
     pub rainbow_indent_guides: bool,
+    /// Also tint each indent level's whitespace in its rainbow colour, while `rainbow_indent_guides` is on.
+    pub rainbow_indent_guides_fill: bool,
     /// Right margin and visual guides from Code Style.
     pub hard_wrap_guides: bool,
     pub intention_bulb: bool,
@@ -116,6 +118,7 @@ impl Default for EditorAppearanceSettings {
             whitespace_selection_only: false,
             indent_guides: true,
             rainbow_indent_guides: false,
+            rainbow_indent_guides_fill: false,
             hard_wrap_guides: true,
             intention_bulb: true,
             render_doc_comments: false,
@@ -379,6 +382,8 @@ pub struct CodeEditingSettings {
     pub quick_doc_delay: u32,
     /// Next / previous error goes to errors only (skips warnings).
     pub next_error_errors_only: bool,
+    /// Show the diagnostic producer and rule code beneath each message in editor hover tooltips.
+    pub show_diagnostic_source_on_hover: bool,
     pub sticky_lines_max: u32,
     pub sticky_lines_disabled_languages: Vec<String>,
 }
@@ -392,6 +397,7 @@ impl Default for CodeEditingSettings {
             quick_doc_on_hover: true,
             quick_doc_delay: 500,
             next_error_errors_only: true,
+            show_diagnostic_source_on_hover: true,
             sticky_lines_max: 5,
             sticky_lines_disabled_languages: Vec::new(),
         }
@@ -742,5 +748,16 @@ mod sticky_lines_tests {
             serde_json::from_value(serde_json::json!({"stickyLinesDisabledLanguages": json})).unwrap();
         assert_eq!(saved.sticky_lines_disabled_languages, ["markdown", "rust"]);
         assert_eq!(serde_json::to_value(saved).unwrap()["stickyLinesDisabledLanguages"], json);
+    }
+
+    #[test]
+    fn diagnostic_source_on_hover_defaults_to_true_and_round_trips() {
+        let legacy: CodeEditingSettings = serde_json::from_value(serde_json::json!({"quickDocOnHover": true})).unwrap();
+        assert!(legacy.show_diagnostic_source_on_hover);
+        let hidden: CodeEditingSettings =
+            serde_json::from_value(serde_json::json!({"showDiagnosticSourceOnHover": false})).unwrap();
+        assert!(!hidden.show_diagnostic_source_on_hover);
+        let serialized = serde_json::to_value(&hidden).unwrap();
+        assert_eq!(serialized["showDiagnosticSourceOnHover"], false);
     }
 }
