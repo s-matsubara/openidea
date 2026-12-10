@@ -174,7 +174,11 @@ describe("file history layout", () => {
     withPreview("right");
     localStorage.setItem("openidea.vcs.fileHistoryDiffSplit.right", JSON.stringify({ history: 45, diff: 55 }));
     await openHistory("/repo/main.go");
-    await waitFor(() => expect(panel("diff")!.style.flexGrow).toBe("55"));
+    await waitFor(() => {
+      const history = Number(panel("history")!.style.flexGrow);
+      const diff = Number(panel("diff")!.style.flexGrow);
+      expect(diff / (history + diff)).toBeCloseTo(0.55, 5);
+    });
   });
 
   it("keeps directory history on the repository log layout", async () => {
