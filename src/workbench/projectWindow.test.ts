@@ -135,7 +135,7 @@ it.each([null, "new", "same"] as const)(
     useProject.setState({ settings: { general: { openProjectIn: "tab" } } as never });
     const here = vi.fn(async () => {});
     expect(await openRemoteProject(target, "/project", here, override)).toBe(true);
-    expect(windowOpenRemote).toHaveBeenCalledExactlyOnceWith(target, "/project", false);
+    expect(windowOpenRemote).toHaveBeenCalledExactlyOnceWith(target, "/project", false, false);
     expect(windowGroupJoin).not.toHaveBeenCalled();
     expect(here).not.toHaveBeenCalled();
     expect(ask).not.toHaveBeenCalled();
@@ -149,5 +149,6 @@ it("opens new SSH in the upstream tab group using the saved policy", async () =>
     .mockResolvedValueOnce({ kind: "opened", label: "new-ssh" });
   useProject.setState({ settings: { general: { openProjectIn: "tab" } } as never });
   expect(await openRemoteProject(target, "/project", vi.fn())).toBe(true);
-  expect(windowGroupJoin).toHaveBeenCalledExactlyOnceWith("new-ssh");
+  expect(windowOpenRemote).toHaveBeenLastCalledWith(target, "/project", true, true);
+  expect(windowGroupJoin).not.toHaveBeenCalled();
 });

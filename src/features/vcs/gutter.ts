@@ -335,7 +335,8 @@ function visibleMarkers(state: EditorState): RangeSet<GutterMarker> {
 
 /** Popup opener, injected by `HunkPopup.tsx` (avoids a React import here). */
 export interface HunkPopupHooks {
-  open(view: EditorView, hunk: EditorHunk, path: string): void;
+  /** `at` is the offset of the clicked line, when a click on the lane opened the popup. */
+  open(view: EditorView, hunk: EditorHunk, path: string, at?: number): void;
   /** The document of `view` changed (an open popup for it is stale). */
   docChanged(view: EditorView): void;
   stagingChanged?(view: EditorView): void;
@@ -345,8 +346,8 @@ export function setHunkPopupHooks(hooks: HunkPopupHooks | null) {
   popupHooks = hooks;
 }
 
-export function showHunkPopup(view: EditorView, hunk: EditorHunk, path: string) {
-  popupHooks?.open(view, hunk, path);
+export function showHunkPopup(view: EditorView, hunk: EditorHunk, path: string, at?: number) {
+  popupHooks?.open(view, hunk, path, at);
 }
 
 class HunkFetcher implements PluginValue {
@@ -370,6 +371,7 @@ class HunkFetcher implements PluginValue {
         s.jjRoots !== prev.jjRoots ||
         (s.roots !== prev.roots && repoOf(this.path, s.roots) !== repoOf(this.path, prev.roots));
       if (repositoryChanged) {
+        popupHooks?.docChanged(this.view);
         this.linkedHistoryProbe = undefined;
         this.clearHunks();
       }
@@ -533,7 +535,7 @@ export function laneMouseDown(view: EditorView, event: MouseEvent, path: string)
   if (!hunk || (deletedMarker && hunk.kind !== "deleted")) return false;
   event.preventDefault();
   event.stopPropagation();
-  showHunkPopup(view, hunk, path);
+  showHunkPopup(view, hunk, path, block.from);
   return true;
 }
 

@@ -78,3 +78,20 @@ export function dirKeys<F>(nodes: readonly FileTreeNode<F>[], out: string[] = []
     }
   return out;
 }
+
+/**
+ * Copy in the changed files (IntelliJ's `ChangesBrowserNodeCopyProvider`): the text of each
+ * selected row as the tree shows it, in the tree's order, one per line. A file is its name, a
+ * folder its path below the folder above it.
+ */
+export function copiedRows<F>(nodes: readonly FileTreeNode<F>[], selected: ReadonlySet<string>): string {
+  const lines: string[] = [];
+  const walk = (list: readonly FileTreeNode<F>[]) => {
+    for (const node of list) {
+      if (selected.has(node.key)) lines.push(node.name);
+      if (!node.file) walk(node.children);
+    }
+  };
+  walk(nodes);
+  return lines.join("\n");
+}

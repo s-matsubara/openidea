@@ -37,7 +37,7 @@ import {
 } from "react";
 import { DIFF_KIND, diffInput } from "../diffInput";
 import { useDiffSource } from "../diffSource";
-import { buildFileTree, dirKeys, type FileTreeNode } from "../fileTree";
+import { buildFileTree, copiedRows, dirKeys, type FileTreeNode } from "../fileTree";
 import styles from "../GitLog.module.css";
 import {
   canApplySelectedChanges,
@@ -81,6 +81,8 @@ function fileNodeAt<F>(nodes: readonly FileTreeNode<F>[], key: string): FileTree
   }
   return null;
 }
+
+export { copiedRows } from "../fileTree";
 
 /** `nodes` with `prefix` on every key: the same file under two parents of a merge stays two rows. */
 function keyPrefixed<F>(nodes: readonly FileTreeNode<F>[], prefix: string): FileTreeNode<F>[] {
@@ -442,6 +444,14 @@ export function CommitDetails({ commits, fileHistory = false }: { commits: Commi
           onFocusCapture={() => setContext("vcsLogChangesFocus", true)}
           onBlurCapture={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setContext("vcsLogChangesFocus", false);
+          }}
+          onCopy={(e) => {
+            // Ctrl/⌘C in the tree; text selected elsewhere in the pane copies as text.
+            if (!(e.target instanceof Element) || !e.target.closest('[role="tree"]')) return;
+            const text = copiedRows(tree, selectedKeys);
+            if (!text) return;
+            e.preventDefault();
+            e.clipboardData.setData("text/plain", text);
           }}
         >
           <div className={styles.detailsBar} role="toolbar" aria-label={tx("Changed files")}>

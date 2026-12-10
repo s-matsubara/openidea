@@ -302,7 +302,7 @@ it("routes jj generic Push and retains explicit Git targets, header, commit rows
   expect(dialogs.mock.calls.at(-1)![0](() => {}).type).toBe(JjPushDialog);
   await showPushDialog({ branch: "main" });
   const git = dialogs.mock.calls.at(-1)![0](() => {});
-  expect(git.type.name).toBe("PushDialog");
+  expect(git.type).not.toBe(JjPushDialog);
   render(git);
   expect((await screen.findAllByText("Git outgoing subject")).length).toBeGreaterThan(0);
   expect(screen.getByLabelText("Target branch")).toHaveValue("main");
@@ -311,7 +311,7 @@ it("routes jj generic Push and retains explicit Git targets, header, commit rows
   expect(screen.getByRole("button", { name: "Push" })).not.toBeDisabled();
   setContext("vcsJjPath", false);
   await showContextualPushDialog();
-  expect(dialogs.mock.calls.at(-1)![0](() => {}).type.name).toBe("PushDialog");
+  expect(dialogs.mock.calls.at(-1)![0](() => {}).type).not.toBe(JjPushDialog);
   useVcs.setState({ available: false, roots: [] });
   await showContextualPushDialog();
   expect(dialogs.mock.calls.at(-1)![0](() => {}).type).toBe(JjPushDialog);

@@ -197,6 +197,7 @@ export const EDITOR_EXTRA_DEFAULTS = {
   autoImport: { addUnambiguous: false, optimizeOnTheFly: false, importsOnPaste: "ask" as "ask" | "always" | "never" },
   folding: {
     showOutline: true,
+    showBottomArrows: true,
     outlineVisibility: "hover" as "hover" | "always",
     fileHeader: true,
     imports: true,

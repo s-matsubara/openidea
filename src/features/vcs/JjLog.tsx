@@ -27,7 +27,7 @@ import { effectiveKind, fileCount, formatTime, KIND_COLOR } from "./model";
 import { refreshNow, useVcs } from "./store";
 import styles from "./GitLog.module.css";
 import jjStyles from "./JjLog.module.css";
-import { buildFileTree, dirKeys, type FileTreeNode } from "./fileTree";
+import { buildFileTree, copiedRows, dirKeys, type FileTreeNode } from "./fileTree";
 import { openDiff } from "./diffInput";
 import { jjFileDiffData, openJjChangeDiff } from "./jjDiffInput";
 import { setLogOptions, useLogOptions } from "./logOptions";
@@ -463,7 +463,16 @@ function HistoryFiles({ root, commit }: { root: string; commit: string }) {
   };
   const chosen = files?.find((f) => selected.has(`f:${f.relPath}`));
   return (
-    <div className={styles.filesPane}>
+    <div
+      className={styles.filesPane}
+      onCopy={(e) => {
+        if (!(e.target instanceof Element) || !e.target.closest('[role="tree"]')) return;
+        const text = copiedRows(tree, selected);
+        if (!text) return;
+        e.preventDefault();
+        e.clipboardData.setData("text/plain", text);
+      }}
+    >
       <div className={styles.detailsBar} role="toolbar" aria-label={tx("Changed files")}>
         <IconButton
           icon="diff"

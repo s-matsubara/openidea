@@ -228,6 +228,7 @@ fn snapshot_at(repo: &crate::Repo, exe: &Path, revision: Option<&str>) -> IdeRes
                 staged: None,
                 unstaged: Some(kind),
                 renamed_from: (f.status == "renamed").then_some(f.source),
+                dir: false,
             })
         })
         .collect::<IdeResult<Vec<_>>>()?
@@ -545,6 +546,14 @@ pub(crate) fn annotate(repo: &crate::Repo, path: &Path, commit: &str, text: &str
     let fileset = format!("file:{}", serde_json::to_string(rel).unwrap());
     let base = read_command(repo, &exe, &["file", "show", "-r", commit, "-T", "", "--", &fileset])?;
     let base = String::from_utf8(base).map_err(|_| IdeError::unavailable("Non-UTF-8 Jujutsu annotation text"))?;
+    // jj attributes LF-delimited lines; the editor also ends a line at a lone CR.
+    lines = base
+        .split_inclusive('\n')
+        .zip(lines)
+        .flat_map(|(text, line)| {
+            std::iter::repeat_n(line, crate::diff::normalize_eol(text).split_inclusive('\n').count())
+        })
+        .collect();
     for hunk in crate::diff::line_hunks(&base, text).into_iter().rev() {
         let start = (hunk.old_start as usize).min(lines.len());
         let end = (start + hunk.old_lines as usize).min(lines.len());
@@ -636,6 +645,7 @@ fn file_diff_snapshot(
         staged: None,
         unstaged: None,
         renamed_from: None,
+        dir: false,
     };
     let file = copy
         .files

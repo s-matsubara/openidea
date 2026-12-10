@@ -1,6 +1,6 @@
 import { useGitLogChecks } from "@/workbench/contributions";
 import { beforeEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { FileStatus, JjHistoryCommit, JjHistoryPage, VcsRoot } from "@/bindings";
 import { VcsDialogHost } from "../dialogs";
 import { ContextMenuHost } from "@/ui";
@@ -557,4 +557,29 @@ it("focuses and refreshes jj history and expands its message without Git request
   expect(within(dialog).getByRole("button", { name: "Copy Change ID" })).toHaveTextContent("stable-c");
   fireEvent.click(within(dialog).getByRole("button", { name: /^Close$/ }));
   expect(gitLog).not.toHaveBeenCalled();
+});
+
+it("copies selected jj changed-file rows without using Git or loading diffs", async () => {
+  history.mockResolvedValue(ok([commit("first")]));
+  historyFiles.mockResolvedValue({
+    status: "ok",
+    data: [changed("src/app/a.ts"), changed("src/app/b.ts"), changed("README.md")],
+  });
+  render(<JjToolWindow />);
+  const tree = await screen.findByRole("tree", { name: "Changed files" });
+  const copy = () => {
+    const data = new Map<string, string>();
+    const event = createEvent.copy(tree, {
+      clipboardData: { setData: (type: string, text: string) => data.set(type, text) },
+    });
+    fireEvent(tree, event);
+    return { text: data.get("text/plain"), prevented: event.defaultPrevented };
+  };
+  fireEvent.mouseDown(screen.getByText("b.ts"));
+  expect(copy()).toEqual({ text: "b.ts", prevented: true });
+  fireEvent.mouseDown(screen.getByText("README.md"));
+  fireEvent.mouseDown(screen.getByText("src/app"), { shiftKey: true });
+  expect(copy().text).toBe("src/app\na.ts\nb.ts\nREADME.md");
+  expect(gitLog).not.toHaveBeenCalled();
+  expect(historyDiff).not.toHaveBeenCalled();
 });

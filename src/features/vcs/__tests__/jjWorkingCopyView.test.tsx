@@ -849,3 +849,29 @@ it("honors the shared option hiding the agent message button", () => {
   view.unmount();
   useProject.setState({ settings });
 });
+
+it("reformats only the jj draft through its toolbar and respects the body-limit option", () => {
+  const settings = useProject.getState().settings;
+  useProject.setState({ settings: { vcs: { commit: { limitBody: true, bodyLimit: 20 } } } as never });
+  useCommit.setState({ message: "unchanged Git draft" });
+  try {
+    render(<CommitToolWindow />);
+    const field = screen.getByRole("textbox", { name: "Description" });
+    fireEvent.change(field, {
+      target: {
+        value:
+          "Subject stays intact\n\nalpha beta gamma delta epsilon zeta\n\nSigned-off-by: Long Author <author@example.com>",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reformat Commit Message" }));
+    expect(field).toHaveValue(
+      "Subject stays intact\n\nalpha beta gamma\ndelta epsilon zeta\n\nSigned-off-by: Long Author <author@example.com>",
+    );
+    expect(useCommit.getState().message).toBe("unchanged Git draft");
+    expect(commit).not.toHaveBeenCalled();
+    act(() => useProject.setState({ settings: { vcs: { commit: { limitBody: false, bodyLimit: 20 } } } as never }));
+    expect(screen.getByRole("button", { name: "Reformat Commit Message" })).toBeDisabled();
+  } finally {
+    act(() => useProject.setState({ settings }));
+  }
+});

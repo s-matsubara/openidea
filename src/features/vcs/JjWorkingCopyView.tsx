@@ -1,6 +1,6 @@
 import { editorService } from "@/workbench/contributions";
 import type { ChangeKind, FileStatus, VcsRoot } from "@/bindings";
-import { executeAction } from "@/platform/actions";
+import { executeAction, registerAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
 import { macStroke, normalizeBinding, strokeOf } from "@/platform/keymap";
@@ -28,6 +28,7 @@ import { CheckMark } from "./ChangeTreeCheck";
 import { buildChangeTree, type ChangeNode } from "./changes";
 import styles from "./CommitView.module.css";
 import { CommitCheckProblems, runJjCommitChecks, type CommitCheckRun } from "./commitChecks";
+import { reformatCommitMessage } from "./commitMessageReformat";
 import { CommitMessageHistory } from "./CommitMessageHistory";
 import { CommitOptionsButton } from "./CommitOptions";
 import { messageHistory, rememberMessage, savedJjDraft, writeJjDraft, useCommit } from "./commitStore";
@@ -113,7 +114,23 @@ export function JjWorkingCopyView() {
     paths: files.map((file) => file.path),
   }));
   useJjCommitMessageTarget(project, description, targets, running, setDescription);
-  const { analyzeCode, checkTodo } = useWorkflowSettings((state) => state.vcs.commit);
+  const { analyzeCode, checkTodo, limitBody, bodyLimit } = useWorkflowSettings((state) => state.vcs.commit);
+  useEffect(
+    () =>
+      registerAction({
+        id: "vcs.jjReformatCommitMessage",
+        title: "Reformat Commit Message",
+        category: "Jujutsu",
+        when: "vcsJjCommit",
+        enabled: () => limitBody && trusted && !running.current,
+        run: () => {
+          if (!limitBody || !trusted || running.current) return;
+          setDescription((message) => reformatCommitMessage(message, bodyLimit));
+          descriptionField.current?.focus();
+        },
+      }),
+    [limitBody, bodyLimit, trusted],
+  );
   const checkKey = JSON.stringify([project, description, targets, analyzeCode, checkTodo]);
   const [checkedResult, setCheckedResult] = useState<{ key: string; result: CommitCheckRun } | null>(null);
   const commitChecks = checkedResult?.key === checkKey ? checkedResult.result : null;
@@ -204,6 +221,7 @@ export function JjWorkingCopyView() {
                 try {
                   const commit = root.workingCopy.commitId;
                   const paths = files.map((file) => file.path);
+                  // eslint-disable-next-line no-await-in-loop -- Revalidate each working copy immediately before mutating it.
                   await call(
                     operation === "commit"
                       ? commands.vcsJjCommitFiles(root.root, commit, paths, description)
@@ -539,6 +557,13 @@ export function JjWorkingCopyView() {
                   setDescription(message);
                   descriptionField.current?.focus();
                 }}
+              />
+              <IconButton
+                icon="soft-wrap"
+                action="vcs.jjReformatCommitMessage"
+                title="Reformat Commit Message"
+                size="small"
+                disabled={busy || !trusted || !limitBody}
               />
               {agentButton && (
                 <IconButton
