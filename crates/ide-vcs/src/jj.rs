@@ -146,12 +146,22 @@ fn snapshot(repo: &crate::Repo, exe: &Path) -> IdeResult<JjWorkingCopy> {
     snapshot_at(repo, exe, None)
 }
 
+fn is_full_commit_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// A 40-digit SHA-256 prefix can resolve in jj. Reads that don't return the
+// requested ID for comparison must check the repository's hash width first.
+fn commit_id_width(repo: &crate::Repo, exe: &Path) -> IdeResult<usize> {
+    Ok(read_command(repo, exe, &["log", "-G", "-r", "root()", "-T", "commit_id"])?.len())
+}
+
 fn snapshot_at(repo: &crate::Repo, exe: &Path, revision: Option<&str>) -> IdeResult<JjWorkingCopy> {
     repo.require_execution_allowed()?;
     if repo.kind() != crate::VcsKind::Jj {
         return Err(IdeError::invalid("Jujutsu history requires a Jujutsu repository"));
     }
-    if revision.is_some_and(|id| id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
+    if revision.is_some_and(|id| !is_full_commit_id(id)) {
         return Err(IdeError::invalid("Jujutsu history requires a full immutable commit ID"));
     }
     let mut cmd = Command::new(exe);
@@ -259,7 +269,7 @@ pub(crate) fn describe(repo: &crate::Repo, edit: &JjDescriptionEdit) -> IdeResul
 fn describe_with(repo: &crate::Repo, edit: &JjDescriptionEdit, exe: &Path) -> IdeResult<()> {
     use std::io::Write;
     repo.require_execution_allowed()?;
-    if edit.commit.len() != 40 || !edit.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_full_commit_id(&edit.commit) {
         return Err(IdeError::invalid("Description requires a full commit identity"));
     }
     let copy = snapshot(repo, exe)?;
@@ -519,7 +529,17 @@ fn read_image_command(repo: &crate::Repo, exe: &Path, args: &[&str]) -> IdeResul
 
 pub(crate) fn annotate(repo: &crate::Repo, path: &Path, commit: &str, text: &str) -> IdeResult<Vec<crate::BlameLine>> {
     repo.require_execution_allowed()?;
-    if repo.kind() != crate::VcsKind::Jj || commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+    annotate_with(repo, path, commit, text, &executable(None)?)
+}
+
+fn annotate_with(
+    repo: &crate::Repo,
+    path: &Path,
+    commit: &str,
+    text: &str,
+    exe: &Path,
+) -> IdeResult<Vec<crate::BlameLine>> {
+    if repo.kind() != crate::VcsKind::Jj || !is_full_commit_id(commit) {
         return Err(IdeError::invalid("Invalid Jujutsu annotation revision"));
     }
     let rel = path.strip_prefix(repo.root()).map_err(|_| IdeError::invalid("path outside Jujutsu repository"))?;
@@ -527,9 +547,11 @@ pub(crate) fn annotate(repo: &crate::Repo, path: &Path, commit: &str, text: &str
         return Err(IdeError::invalid("invalid Jujutsu annotation path"));
     }
     let rel = rel.to_str().ok_or_else(|| IdeError::invalid("Non-UTF-8 Jujutsu annotation path"))?;
-    let exe = executable(None)?;
+    if commit.len() != commit_id_width(repo, exe)? {
+        return Err(IdeError::invalid("Invalid Jujutsu annotation revision"));
+    }
     let template = r#""[" ++ json(commit.commit_id()) ++ "," ++ json(commit.author().name()) ++ "," ++ json(commit.author().timestamp().format("%s%3f")) ++ "," ++ json(commit.description().first_line()) ++ "]\n""#;
-    let out = read_command(repo, &exe, &["file", "annotate", "-r", commit, "-T", template, "--", rel])?;
+    let out = read_command(repo, exe, &["file", "annotate", "-r", commit, "-T", template, "--", rel])?;
     let mut lines = Vec::new();
     for line in out.split(|&b| b == b'\n').filter(|line| !line.is_empty()) {
         let (commit, author, time, summary): (String, String, String, String) =
@@ -544,7 +566,7 @@ pub(crate) fn annotate(repo: &crate::Repo, path: &Path, commit: &str, text: &str
         });
     }
     let fileset = format!("file:{}", serde_json::to_string(rel).unwrap());
-    let base = read_command(repo, &exe, &["file", "show", "-r", commit, "-T", "", "--", &fileset])?;
+    let base = read_command(repo, exe, &["file", "show", "-r", commit, "-T", "", "--", &fileset])?;
     let base = String::from_utf8(base).map_err(|_| IdeError::unavailable("Non-UTF-8 Jujutsu annotation text"))?;
     // jj attributes LF-delimited lines; the editor also ends a line at a lone CR.
     lines = base
@@ -575,7 +597,7 @@ pub(crate) fn history_line_stats(repo: &crate::Repo, commit: &str) -> IdeResult<
 }
 
 fn history_line_stats_with(repo: &crate::Repo, commit: &str, exe: &Path) -> IdeResult<Vec<crate::FileLineStats>> {
-    if repo.kind() != crate::VcsKind::Jj || commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if repo.kind() != crate::VcsKind::Jj || !is_full_commit_id(commit) || commit.len() != commit_id_width(repo, exe)? {
         return Err(IdeError::invalid("Jujutsu history requires a full immutable commit ID"));
     }
     let bytes = read_command(repo, exe, &["log", "--no-graph", "-r", commit, "-T", HISTORY_LINE_STATS_TEMPLATE])?;
@@ -966,9 +988,9 @@ mod snapshot_tests {
         #[cfg(unix)]
         assert!(get("link").unwrap_err().to_string().contains("regular files"));
         assert!(snapshot_at(&repo, &exe, Some("@")).is_err());
-        assert!(snapshot_at(&repo, &exe, Some(&"f".repeat(40))).is_err());
+        assert!(snapshot_at(&repo, &exe, Some(&"f".repeat(accepted.commit_id.len()))).is_err());
         assert!(snapshot_at(&repo, &root.join("missing-jj"), Some(&accepted.commit_id)).is_err());
-        assert!(snapshot_at(&repo, &exe, Some(&"0".repeat(40))).unwrap().files.is_empty());
+        assert!(snapshot_at(&repo, &exe, Some(&"0".repeat(accepted.commit_id.len()))).unwrap().files.is_empty());
         jj(&exe, root, &["new"]);
         let empty = snapshot(&repo, &exe).unwrap();
         assert!(snapshot_at(&repo, &exe, Some(&empty.commit_id)).unwrap().files.is_empty());
@@ -1324,8 +1346,14 @@ fn history_with(
                 "Jujutsu history has too many parallel heads to page safely; inspect with jj log",
             ));
         }
-        if cursor.root != root || !hex(&cursor.operation, 128) || cursor.seen.iter().any(|id| !hex(id, 40)) {
+        if cursor.root != root || !hex(&cursor.operation, 128) || cursor.seen.iter().any(|id| !is_full_commit_id(id)) {
             return Err(IdeError::invalid("Invalid Jujutsu history cursor; refresh history"));
+        }
+        if !cursor.seen.is_empty() {
+            let width = commit_id_width(repo, exe)?;
+            if cursor.seen.iter().any(|id| id.len() != width) {
+                return Err(IdeError::invalid("Invalid Jujutsu history cursor; refresh history"));
+            }
         }
         cursor
     } else {
@@ -1551,6 +1579,81 @@ mod history_tests {
     }
 
     #[test]
+    fn history_accepts_full_sha1_ids() {
+        check_history_ids("sha1", 40);
+    }
+
+    #[test]
+    fn history_accepts_full_sha256_ids() {
+        check_history_ids("sha256", 64);
+    }
+
+    fn check_history_ids(hash: &str, width: usize) {
+        let Some(exe) = detected_jj_executable() else { return };
+        let help = Command::new(&exe).args(["git", "init", "--help"]).output().unwrap();
+        assert!(help.status.success());
+        if !String::from_utf8_lossy(&help.stdout).contains("--object-hash") {
+            return; // Older jj versions can only initialize SHA-1 repositories.
+        }
+        let temp = tempfile::tempdir().unwrap();
+        run(&exe, temp.path(), &["git", "init", "--no-colocate", "--object-hash", hash]);
+        let repo = crate::Repo::discover(temp.path()).unwrap().unwrap();
+        repo.set_execution_allowed(true);
+        let root = repo.root();
+        run(&exe, root, &["config", "set", "--repo", "signing.behavior", "drop"]);
+        let path = root.join("file.txt");
+        std::fs::write(&path, "first\n").unwrap();
+        let first = history_with(&repo, None, 1, &exe).unwrap();
+        let commit = &first.commits[0];
+        assert_eq!(commit.id.len(), width);
+        let cursor = first.next.unwrap();
+        let copy = snapshot_at(&repo, &exe, Some(&commit.id)).unwrap();
+        assert_eq!(copy.files[0].rel_path, "file.txt");
+        assert_eq!(file_diff_snapshot(&repo, &path, &exe, copy, true).unwrap().after, "first\n");
+        assert_eq!(history_line_stats_with(&repo, &commit.id, &exe).unwrap()[0].added, 1);
+        assert_eq!(annotate_with(&repo, &path, &commit.id, "first\n", &exe).unwrap()[0].commit, commit.id);
+        let last = history_with(&repo, Some(cursor.clone()), 1, &exe).unwrap();
+        assert_eq!(last.commits[0].id, "0".repeat(width));
+        assert!(last.next.is_none());
+
+        // Even a unique 40-digit prefix is not an immutable full SHA-256 identity.
+        let short = &commit.id[..40.min(width - 1)];
+        assert!(snapshot_at(&repo, &exe, Some(short)).is_err());
+        assert!(history_line_stats_with(&repo, short, &exe).is_err());
+        assert!(annotate_with(&repo, &path, short, "first\n", &exe).is_err());
+        let mut invalid = cursor;
+        invalid.seen = vec![short.to_owned()];
+        assert!(history_with(&repo, Some(invalid), 1, &exe).is_err());
+        assert!(log_action_with(&repo, short, &commit.change_id, &JjLogAction::New, &exe).is_err());
+        let edit = JjDescriptionEdit {
+            commit: commit.id.clone(),
+            change: commit.change_id.clone(),
+            original: commit.description.clone(),
+            description: "updated".into(),
+        };
+        describe_with(&repo, &edit, &exe).unwrap();
+        assert!(log_action_with(&repo, &commit.id, &commit.change_id, &JjLogAction::New, &exe).is_err());
+        let updated = snapshot(&repo, &exe).unwrap();
+        assert_eq!(updated.description.trim_end(), "updated");
+        let bookmark = JjLogAction::Bookmark { name: "topic".into() };
+        let act = |row: &JjWorkingCopy, action| {
+            log_action_with(&repo, &row.commit_id, &row.change_id, &action, &exe).unwrap();
+        };
+        act(&updated, bookmark);
+        act(&updated, JjLogAction::New);
+        let child = snapshot(&repo, &exe).unwrap();
+        assert_ne!(child.change_id, updated.change_id);
+        run(&exe, root, &["describe", "-m", "child"]);
+        let child = snapshot(&repo, &exe).unwrap();
+        act(&updated, JjLogAction::Edit);
+        assert_eq!(snapshot(&repo, &exe).unwrap().change_id, updated.change_id);
+        act(&child, JjLogAction::Abandon);
+        let rows = history_with(&repo, None, 10, &exe).unwrap().commits;
+        assert!(rows.iter().all(|row| row.change_id != child.change_id));
+        assert!(rows.iter().any(|row| row.id == updated.commit_id && row.local_bookmarks == ["topic"]));
+    }
+
+    #[test]
     fn real_history_preserves_merge_metadata_and_operation_pinned_pages() {
         let Some(exe) = detected_jj_executable() else { return };
         let temp = tempfile::tempdir().unwrap();
@@ -1719,11 +1822,7 @@ fn log_action_with(repo: &crate::Repo, commit: &str, change: &str, action: &JjLo
     if repo.kind() != crate::VcsKind::Jj {
         return Err(IdeError::invalid("Jujutsu actions require a Jujutsu repository"));
     }
-    if commit.len() != 40
-        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
-        || change.len() != 32
-        || !change.bytes().all(|b| (b'k'..=b'z').contains(&b))
-    {
+    if !is_full_commit_id(commit) || change.len() != 32 || !change.bytes().all(|b| (b'k'..=b'z').contains(&b)) {
         return Err(IdeError::invalid("Invalid full Jujutsu row identity; refresh history"));
     }
     // Snapshot disk first. Saving a buffer may have rewritten the displayed @;
@@ -2105,7 +2204,7 @@ esac
             &["log", "-G", "-r", &child.change_id, "-T", "parents.map(|p| p.commit_id()).join(\" \")"],
         )
         .unwrap();
-        assert_eq!(parents, "0".repeat(40).as_bytes());
+        assert_eq!(parents, "0".repeat(base.commit_id.len()).as_bytes());
     }
 
     #[test]
