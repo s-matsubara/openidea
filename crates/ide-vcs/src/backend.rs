@@ -371,8 +371,8 @@ pub trait Backend: Send + Sync + Any {
 
     /// A file or folder the IDE moved or renamed (project tree Rename/Move,
     /// refactorings). A checkout backend records the rename (`p4 move`) so
-    /// history follows the file; Git detects renames from content, so this is
-    /// a no-op. Called after `from` is at `to` on disk.
+    /// history follows the file; Git moves the index entries, as `git mv` does.
+    /// Called after `from` is at `to` on disk.
     fn file_moved(&self, _from: &Path, _to: &Path) -> IdeResult<()> {
         Ok(())
     }
@@ -538,6 +538,10 @@ impl Backend for Repo {
         self.require_git()?;
         let _scope = self.execution_scope();
         crate::write::forget_deleted_added(self, paths)
+    }
+
+    fn file_moved(&self, from: &Path, to: &Path) -> IdeResult<()> {
+        Repo::move_index_entries(self, from, to, None).map(drop)
     }
 
     fn discard(&self, paths: &[PathBuf]) -> IdeResult<()> {

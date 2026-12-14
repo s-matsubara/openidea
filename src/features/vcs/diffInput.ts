@@ -9,7 +9,14 @@ import { workflowSettings } from "@/platform/workflowSettings";
 import { editorService, type EditorInput } from "@/workbench/contributions";
 import { baseName, effectiveKind } from "./model";
 import { readWorkingText } from "./ops";
-import { changeFileNodes, groupFileNodes, renamedFromPath, stagingSide, type ChangeNode } from "./changes";
+import {
+  changeFileNodes,
+  groupFileNodes,
+  renamedFromPath,
+  stagingSide,
+  type ChainTag,
+  type ChangeNode,
+} from "./changes";
 import { currentRepoRoot, repoOf, statusOf, vcsKindOf } from "./store";
 import { repositoryPath } from "./repositoryPaths";
 import type { JjDiffChange } from "./jjDiffInput";
@@ -83,6 +90,8 @@ export interface DiffData {
   chain?: DiffData[];
   /** Pinned Jujutsu change whose other files can be opened in the combined view. */
   jjChange?: JjDiffChange;
+  /** The change-tree group the file was listed under, which the chain's files popup groups by. */
+  tag?: ChainTag;
   /** Select the first or last difference once shown (moving along the chain). */
   reveal?: "first" | "last";
   /**
@@ -274,6 +283,15 @@ export async function openVcsDiff(
     await showDiffWindow(data, () => void openDiff(data, opts));
     return;
   }
+  await openDiffOverEditor(data);
+}
+
+/**
+ * A diff shown over the editor without replacing it: a diff window, else a dialog, never an editor
+ * tab. The merge tool's comparisons need it, since leaving its tab would drop the result being
+ * resolved.
+ */
+export async function openDiffOverEditor(data: DiffData) {
   const { openDiffDialog } = await import("./diffDialog");
   if (combinedOf(data) || !isTauri()) {
     openDiffDialog(data);
@@ -313,7 +331,7 @@ export function stagingGutterDiffData(path: string, line?: number, range?: Stagi
 export function changeNodeDiffData(roots: readonly ChangeNode[], node: ChangeNode): DiffData {
   const nodes = groupFileNodes(roots, node);
   return withChain(
-    nodes.map((n) => changeNodeDiff(n)),
+    nodes.map((n) => taggedDiff(roots, n)),
     Math.max(0, nodes.indexOf(node)),
   );
 }
@@ -327,9 +345,21 @@ export function changeTreeDiffData(roots: readonly ChangeNode[], node: ChangeNod
   const all = changeFileNodes(roots);
   const nodes = all.includes(node) ? all : [node];
   return withChain(
-    nodes.map((n) => changeNodeDiff(n)),
+    nodes.map((n) => taggedDiff(roots, n)),
     nodes.indexOf(node),
   );
+}
+
+/** A changes-tree file's diff, tagged with the group it is listed under. */
+export function taggedDiff(roots: readonly ChangeNode[], node: ChangeNode): DiffData {
+  const data = changeNodeDiff(node);
+  // A partially staged file is under both Staged and Unstaged, so its own group decides.
+  const group = roots.find(
+    (root) => root.group === node.group && (node.changelist === undefined || root.changelist === node.changelist),
+  );
+  if (!group) return data;
+  const named = group.changelist !== undefined || group.group === "amend";
+  return { ...data, tag: named ? { group: group.group, list: group.label } : { group: group.group } };
 }
 
 /** Default local-changes diff for a working file: HEAD (or empty) vs the working copy. */

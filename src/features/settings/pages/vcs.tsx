@@ -57,6 +57,11 @@ const VCS_OPTIONS: SelectOption<VcsChoice>[] = [
   { value: "jj", label: "Jujutsu (jj)" },
   { value: "none", label: "<none>" },
 ];
+/** A folder that is both a Git repository and a Subversion working copy is one or the other. */
+const GIT_OR_SVN_OPTIONS: SelectOption<VcsChoice>[] = [
+  { value: "git", label: "Git" },
+  { value: "subversion", label: "Subversion" },
+];
 
 /** A mapping's directory as stored: relative to the project root (`.` for the root), absolute outside it. */
 export function mappingKey(root: string, path: string): string {
@@ -73,6 +78,8 @@ function mappingPath(root: string, key: string): string {
 /**
  * IDEA's Directory Mappings: the detected repositories plus those added by hand. Choosing
  * `<none>` leaves a repository out of the Git and Commit tool windows; its files stay in the project.
+ * A folder that also holds a Subversion working copy (`.git` and `.svn`) offers Subversion
+ * instead: leaving its Git repository out hands the folder to Subversion.
  */
 export function MappingsTable() {
   const project = useProject((s) => s.project);
@@ -82,6 +89,17 @@ export function MappingsTable() {
   const [rootsState, setRoots] = useState<{ root: string; data: VcsRoot[] } | null>(null);
   const detected = detectedState?.root === root ? detectedState.data : null;
   const roots = useMemo(() => (rootsState?.root === root ? rootsState.data : []), [rootsState, root]);
+  // Every folder Git maps or could map, whichever system has it now.
+  const gitKeys = root
+    ? [...new Set([...(detected ?? []).filter((r) => r.kind === "git").map((r) => mappingKey(root, r.root))])]
+        .sort()
+        .join("\n")
+    : "";
+  const [svnState, setSvnState] = useState<{ root: string; gitKeys: string; keys: ReadonlySet<string> } | null>(null);
+  const svnFolders = useMemo(
+    () => (svnState?.root === root && svnState.gitKeys === gitKeys ? svnState.keys : new Set<string>()),
+    [svnState, root, gitKeys],
+  );
   const [selection, setSelection] = useState<{ keys: ReadonlySet<string>; anchor: string | null }>(() => ({
     keys: new Set(),
     anchor: null,
@@ -122,14 +140,31 @@ export function MappingsTable() {
         path: mappingPath(root, key),
         detected: detectedKeys.has(key),
         knownRoot: detectedKeys.has(key) || registeredKeys.has(key),
-        unregistered: excluded.includes(key),
+        unregistered: excluded.includes(key) && !svnFolders.has(key),
+        both: svnFolders.has(key),
         kind:
-          detected?.find((r) => r.root === mappingPath(root, key))?.kind ??
           roots.find((r) => r.root === mappingPath(root, key))?.kind ??
+          detected?.find((r) => r.root === mappingPath(root, key))?.kind ??
           "git",
         unavailableReason: roots.find((r) => r.root === mappingPath(root, key))?.unavailableReason,
       }));
-  }, [root, detected, roots, added, excluded, project?.isGit]);
+  }, [root, detected, roots, added, excluded, project?.isGit, svnFolders]);
+  useEffect(() => {
+    if (!root || !gitKeys) return;
+    let live = true;
+    const keys = gitKeys.split("\n");
+    void Promise.all(
+      keys.map((key) =>
+        call(commands.fsEntryKind(`${mappingPath(root, key)}/.svn`)).then(
+          (kind) => kind === "dir",
+          () => false,
+        ),
+      ),
+    ).then((svn) => live && setSvnState({ root, gitKeys, keys: new Set(keys.filter((_, i) => svn[i])) }));
+    return () => {
+      live = false;
+    };
+  }, [root, gitKeys]);
 
   const activeRows = rows.filter((row) => !row.unregistered);
   const unregisteredRows = rows.filter((row) => row.unregistered);
@@ -139,12 +174,15 @@ export function MappingsTable() {
   const canAdd = !selectedUnregistered.length || selectedUnregistered.length === selected.length;
   // A working copy of another system is found by its own scan, not by these mappings: removing
   // its row would change nothing.
-  const canRemove = selected.length > 0 && !selectedUnregistered.length && selected.every((row) => row.kind === "git");
+  const canRemove =
+    selected.length > 0 &&
+    !selectedUnregistered.length &&
+    selected.every((row) => (row.kind === "git" || row.kind === "jj") && !row.both);
 
   const setVcs = (key: string, vcs: VcsChoice) =>
     setMappings({
       added,
-      excluded: vcs === "none" ? [...new Set([...excluded, key])] : excluded.filter((k) => k !== key),
+      excluded: vcs === "git" || vcs === "jj" ? excluded.filter((k) => k !== key) : [...new Set([...excluded, key])],
     });
 
   const register = (mappings: readonly { key: string; detected: boolean }[]) => {
@@ -255,7 +293,16 @@ export function MappingsTable() {
           </span>
         </td>
         <td>
-          {row.kind === "subversion" ? (
+          {row.both ? (
+            <Select
+              value={excluded.includes(row.key) ? "subversion" : "git"}
+              options={GIT_OR_SVN_OPTIONS}
+              variant="ghost"
+              className={styles.mappingSelect}
+              aria-label={tx`VCS of ${name}`}
+              onChange={(v) => setVcs(row.key, v)}
+            />
+          ) : row.kind === "subversion" ? (
             <span className={styles.mappingDirectory}>
               <Icon name="subversion" size={16} className={styles.mappingIcon} />
               <T>Subversion</T>
@@ -486,7 +533,10 @@ function ProtectedBranchesRow() {
   );
 }
 
-/** Saved git HTTPS credentials (Settings › Git › Passwords): list and forget. */
+/** Key prefix of a saved SSH private key passphrase (`ide-ssh::git_creds::SSH_KEY`). */
+const SSH_KEY = "ssh-key:";
+
+/** Saved git HTTPS credentials and SSH key passphrases (Settings › Git › Passwords): list and forget. */
 function GitCredentialsRow() {
   const [hosts, setHosts] = useState<string[]>([]);
   useEffect(() => {
@@ -502,7 +552,7 @@ function GitCredentialsRow() {
       <Row
         label="Passwords"
         hint={
-          'Credentials the IDE answers git\'s HTTPS prompts with. Saved after a successful fetch / pull / push when "Remember for this host" was checked.'
+          'Credentials the IDE answers git\'s HTTPS prompts and SSH key passphrase prompts with. Saved after a successful fetch / pull / push when "Remember for this host" or "Save passphrase" was checked.'
         }
       >
         <span className={styles.empty}>
@@ -515,7 +565,7 @@ function GitCredentialsRow() {
       label="Passwords"
       stacked
       hint={
-        "Credentials the IDE answers git's HTTPS prompts with, stored in the app's own secret file (not git's credential.helper). A rejected credential is forgotten automatically."
+        "Credentials the IDE answers git's HTTPS prompts and SSH key passphrase prompts with, stored in the app's own secret file (not git's credential.helper). A rejected credential is forgotten automatically."
       }
     >
       <div className={styles.tableBox}>
@@ -523,7 +573,15 @@ function GitCredentialsRow() {
           <tbody>
             {hosts.map((h) => (
               <tr key={h}>
-                <td className={styles.mono}>{h}</td>
+                <td>
+                  {h.startsWith(SSH_KEY) ? (
+                    <>
+                      <T>SSH Key Passphrase</T> <span className={styles.mono}>{h.slice(SSH_KEY.length)}</span>
+                    </>
+                  ) : (
+                    <span className={styles.mono}>{h}</span>
+                  )}
+                </td>
                 <td style={{ width: 90 }}>
                   <Button size="small" onClick={() => void forget(h)}>
                     <T>Forget</T>
@@ -677,7 +735,7 @@ function useInstalledAgents(): AgentProvider[] {
 type ModelCatalog = Pick<AgentModelCatalog, "config" | "thoughtLevels">;
 
 /** The models `agent` offers, from its catalog; asks the agent for it once when it hasn't reported one. */
-function useModelCatalog(agent: AgentProvider | undefined): ModelCatalog | undefined {
+export function useModelCatalog(agent: AgentProvider | undefined): ModelCatalog | undefined {
   const [catalog, setCatalog] = useState<{ provider: string } & ModelCatalog>();
   const id = agent?.id;
   useEffect(() => {
@@ -1175,7 +1233,8 @@ export const VCS_PAGES: PageSpec[] = [
           {
             kind: "toggle",
             key: "vcs.git.showBranchInProjectView",
-            label: "Show branch and incoming/outgoing commits in the Project view",
+            label: "Show the current branch beside repository roots in the Project view",
+            hint: "Only applies to projects with several Git repositories.",
           },
           {
             kind: "toggle",

@@ -164,3 +164,47 @@ describe("remote session lifetime", () => {
     expect(useRemote.getState().session).not.toBeNull();
   });
 });
+
+it("routes workspace discovery and writes to the selected host, with distinct same-path host fixtures", async () => {
+  // Same absolute paths, different host contents: routing locally must visibly fail this test.
+  const path = "/work/project";
+  const hosts = {
+    local: { discovered: "/work/project/local-app", workspaces: new Map<string, unknown>() },
+    remote: { discovered: "/work/project/remote-app", workspaces: new Map<string, unknown>() },
+  };
+  const invoke = vi.fn(async (name: string, args: Record<string, unknown>) => {
+    const remoteCall = name === "remote_invoke";
+    const host = remoteCall ? hosts.remote : hosts.local;
+    const command = remoteCall ? args.cmd : name;
+    const params = remoteCall ? JSON.parse(args.args as string) : args;
+    let result: unknown;
+    if (command === "workspace_discover_projects") {
+      expect(params.folders).toEqual([path]);
+      result = { direct: [host.discovered], projects: [], truncated: false };
+    } else if (command === "workspace_create") {
+      host.workspaces.set(params.path, params.projects);
+      result = params.path;
+    } else throw new Error(`Unexpected command: ${String(command)}`);
+    return remoteCall ? JSON.stringify(result) : result;
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, transformCallback: () => 1 });
+  enableRemote({
+    target: { kind: "ssh", config: "remote-fixture" },
+    root: path,
+    host: "remote-fixture",
+    os: "linux",
+    commands: ["workspace_discover_projects", "workspace_create"],
+  });
+  try {
+    const found = await call(commands.workspaceDiscoverProjects(1, [path]));
+    expect(found.direct).toEqual([hosts.remote.discovered]);
+    await call(commands.workspaceCreate("/work/workspace", "Workspace", found.direct));
+    expect(hosts.remote.workspaces.get("/work/workspace")).toEqual([hosts.remote.discovered]);
+    expect(hosts.local.workspaces.size).toBe(0);
+    disableRemote();
+    expect((await call(commands.workspaceDiscoverProjects(2, [path]))).direct).toEqual([hosts.local.discovered]);
+  } finally {
+    disableRemote();
+    vi.unstubAllGlobals();
+  }
+});

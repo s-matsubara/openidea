@@ -54,7 +54,14 @@ import {
   showUnstashAsDialog,
   showUnstashDialog,
 } from "./changeOps";
-import { setAmend, setCommitDiffPreview, showsIgnoredFiles, toggleIgnoredFiles, useCommit } from "./commitStore";
+import {
+  setAmend,
+  setCommitDiffPreview,
+  showsIgnoredFiles,
+  showsUnversionedSeparately,
+  toggleIgnoredFiles,
+  useCommit,
+} from "./commitStore";
 import { reformatActiveCommitMessage } from "./commitMessageReformat";
 import { commitDialogTreeSelection } from "./commitDialogSelection";
 import { amendPreviewNode } from "./amendPreview";
@@ -65,9 +72,10 @@ import { canRevertResolved, gotoConflict, resolveAtCaret, revertResolved, showCo
 import { focusedDiffNavigator } from "./diffNavigator";
 import { diffBlamePane, toggleDiffBlame } from "./diffBlame";
 import { showDiffWindow } from "./DiffWindow";
+import type { DiffWindowMove } from "./diffPlacement";
 import { closeOpenDiffDialog } from "./diffDialog";
 import {
-  changeNodeDiff,
+  taggedDiff,
   changeNodeDiffData,
   openDiff,
   openVcsDiff,
@@ -155,7 +163,8 @@ import { tx } from "@/platform/i18n";
 import { addToIgnore } from "./ignore";
 import { ANY_SUBVERSION, gateByVcsKind, SUBVERSION } from "./vcsKind";
 import { commitArg } from "./historyActions";
-import { openSvnMergeDialog, svnRevertRevision } from "./svnMerge";
+import { svnRevertRevision } from "./svnMerge";
+import { startSvnMergeFrom } from "./svnMergeFrom";
 import { showSvnProperties, svnCleanup, svnLock, svnRelocate, svnUnlock, svnUpdateFiles } from "./svn";
 import { openSvnCompareWithBranchDialog, openSvnConfigureBranchesDialog, openSvnSwitchUrlDialog } from "./svnPanels";
 import { openSvnExportDialog, openSvnRepositoryBrowser } from "./svnBrowser";
@@ -211,7 +220,7 @@ export function currentChangeTree(): ChangeNode[] {
     commit.groupByStaging || staging,
     undefined,
     commit.groupByRepo,
-    commit.showUnversionedSeparately,
+    showsUnversionedSeparately(commit, staging),
     [],
     currentChangeModules(),
     commit.groupByModule,
@@ -237,7 +246,7 @@ function targetsDiffData(tree: readonly ChangeNode[], targets: readonly (ChangeN
   const [first] = targets;
   if (targets.length > 1)
     return withChain(
-      targets.map((t) => (typeof t === "string" ? workingDiffData(t) : changeNodeDiff(t))),
+      targets.map((t) => (typeof t === "string" ? workingDiffData(t) : taggedDiff(tree, t))),
       0,
     );
   return typeof first === "string" ? groupDiffData(tree, first) : changeNodeDiffData(tree, first!);
@@ -357,9 +366,9 @@ async function showSourceDiffInNewWindow(source: DiffSource) {
   else notifySelectChangedFile();
 }
 
-/** Opens `data`'s diff window and dismisses the front diff dialog it replaces. */
-async function movedToDiffWindow(data: DiffData) {
-  if (await showDiffWindow(data, () => void openDiff(data, { preview: true }))) closeOpenDiffDialog();
+/** Dismiss the original dialog or tab only once its replacement window opens. */
+async function movedToDiffWindow(data: DiffData, onWindowOpened = closeOpenDiffDialog) {
+  if (await showDiffWindow(data, () => void openDiff(data, { preview: true }))) onWindowOpened();
 }
 /**
  * Like {@link selectedPaths}, but the Project view's selection counts only while the tree has
@@ -996,7 +1005,7 @@ export function registerVcsActions(): () => void {
         if (targets.length > 1 && targets.every((t) => typeof t !== "string")) {
           await openVcsDiff({
             ...withChain(
-              targets.map((t) => changeNodeDiff(t)),
+              targets.map((t) => taggedDiff(tree, t)),
               0,
             ),
             line,
@@ -1018,6 +1027,10 @@ export function registerVcsActions(): () => void {
       when: "vcsAvailable || vcsJjAvailable",
       keyWhen: "!editorTextFocus",
       run: ({ arg, ctx }) => {
+        if (arg && typeof arg === "object" && "moveDiff" in arg) {
+          const { moveDiff, onWindowOpened } = arg as DiffWindowMove;
+          return movedToDiffWindow(moveDiff, onWindowOpened);
+        }
         const requested = arg && typeof arg === "object" && "left" in arg && "right" in arg ? (arg as DiffData) : null;
         // A view with changes of its own (two revisions, a shelf, a stash) shows its selection.
         const source = arg === undefined ? focusedDiffSource() : null;
@@ -1382,14 +1395,17 @@ export function registerVcsActions(): () => void {
       when: VCS,
       hidden: true,
       run: ({ arg }) => {
-        const commit = arg && typeof arg === "object" && "id" in arg ? (arg as import("@/bindings").Commit) : null;
+        const commit =
+          arg && typeof arg === "object" && "id" in arg
+            ? (arg as import("@/bindings").Commit & { file?: string })
+            : null;
         const id = typeof arg === "string" ? arg : commit?.id;
         if (!id) return;
         const path = typeof arg === "object" ? argPath(arg) : undefined;
         const active = path ?? maybeEditorService()?.activePath();
         const repo = commit && !path ? commitRepo(commit) : ((active ? repoOf(active) : null) ?? currentRepo());
         showGitWindow();
-        void revealCommit(id, repo);
+        void revealCommit(id, repo, "log", commit?.file);
       },
     },
     {
@@ -1416,7 +1432,10 @@ export function registerVcsActions(): () => void {
       when: `${VCS} && ${SUBVERSION}`,
       visibleWhen: SUBVERSION,
       keywords: ["svn", "reintegrate", "eligible"],
-      run: ({ arg }) => openSvnMergeDialog(rootOfKind(operationRepo(arg), "subversion")),
+      run: ({ arg }) => {
+        const root = rootOfKind(operationRepo(arg), "subversion");
+        if (root) void startSvnMergeFrom(root);
+      },
     },
     {
       id: "svn.revertRevision",

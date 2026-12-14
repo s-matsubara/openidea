@@ -694,7 +694,8 @@ function blameExtension(lines: BlameLine[], source: BlameSource): Extension {
           click(view, block) {
             closeBlamePopup(view);
             const l = lineAt(view, block.from);
-            if (!jj && l && !isUncommitted(l)) void executeAction("vcs.showCommit", { id: l.commit, path });
+            if (!jj && l && !isUncommitted(l))
+              void executeAction("vcs.showCommit", { id: l.commit, path, file: l.originPath ?? path });
             return true;
           },
           contextmenu(view, block, event) {
@@ -753,7 +754,8 @@ function blameExtension(lines: BlameLine[], source: BlameSource): Extension {
                           {
                             label: showCommitInLogLabel(kind),
                             icon: "commit",
-                            run: () => void executeAction("vcs.showCommit", { id: l.commit, path }),
+                            run: () =>
+                              void executeAction("vcs.showCommit", { id: l.commit, path, file: l.originPath ?? path }),
                           },
                           // Git's blame.ignoreRevsFile: svn has no list of revisions to skip.
                           ...(kind === "git"

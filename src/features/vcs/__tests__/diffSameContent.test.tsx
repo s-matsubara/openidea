@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { EditorView } from "@codemirror/view";
+import { EditorView, ViewPlugin } from "@codemirror/view";
 import { Text } from "@codemirror/state";
+import { registerEditorContribution } from "@/editor/api";
 import type { EditorInput } from "@/workbench/contributions";
 
 const texts: Record<string, string> = { HEAD: "foo\nbar\nfoo\n", abc123: "foo\nbaz\nfoo\n" };
@@ -14,6 +15,11 @@ vi.mock("@/platform/ipc", async (importOriginal) => {
       ...real.commands,
       fsProbe: () => Promise.resolve({ status: "ok", data: { size: 3, binary: false, tooLarge: false } }),
       vcsFileAt: (_path: string, rev: string) => Promise.resolve({ status: "ok", data: texts[rev] ?? texts.HEAD }),
+      vcsJjFileDiff: () =>
+        Promise.resolve({
+          status: "ok",
+          data: { before: texts.HEAD, after: "foo\nqux\nfoo\n", beforeLabel: "Parent", afterLabel: "@" },
+        }),
       fsReadText: () => Promise.resolve({ status: "ok", data: "foo\nqux\nfoo\n" }),
     },
   };
@@ -72,6 +78,15 @@ const withCaret = async (pos: number) => {
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 
 describe("DiffEditor given the same request again", () => {
+  it("keeps its views when the VCS state refreshes with the same content", async () => {
+    render(<DiffEditor input={request()} />);
+    const before = await withCaret(5);
+    act(() => useVcs.setState((s) => ({ version: s.version + 1 })));
+    await settle();
+    expect(before.dom.isConnected).toBe(true);
+    expect(before.state.selection.main.head).toBe(5);
+  });
+
   it("keeps its views when a new request object has the same content", async () => {
     const { rerender } = render(<DiffEditor input={request()} />);
     const before = await withCaret(5);
@@ -134,7 +149,14 @@ describe("hosts that build the diff request while rendering", () => {
   beforeEach(() => {
     localStorage.clear();
     useCommit.setState({ commitDiffPreview: false, selection: [] });
-    useVcs.setState({ available: true, root: "/p", repo: "/p", roots: ["/p"], status: [modified("/p/a.ts")] });
+    useVcs.setState({
+      available: true,
+      root: "/p",
+      repo: "/p",
+      roots: ["/p"],
+      status: [modified("/p/a.ts")],
+      jjRoots: [],
+    });
   });
 
   it("keeps the Commit preview's views across a Git status refresh", async () => {
@@ -147,4 +169,65 @@ describe("hosts that build the diff request while rendering", () => {
     expect(before.dom.isConnected).toBe(true);
     expect(before.state.selection.main.head).toBe(5);
   });
+});
+
+it("keeps the real jj Commit preview and caret across an unchanged snapshot refresh", async () => {
+  const repo = () => ({
+    root: "/jj",
+    branchRoot: "/jj",
+    kind: "jj" as const,
+    unavailableReason: null,
+    operation: null,
+    head: null,
+    headCommit: null,
+    workingCopy: {
+      changeId: "change",
+      commitId: "snapshot",
+      description: "",
+      files: [{ path: "/jj/a.ts", relPath: "a.ts", staged: null, unstaged: "modified" as const, renamedFrom: null }],
+    },
+  });
+  useCommit.setState({ commitDiffPreview: true, groupByDir: true });
+  useVcs.setState({ available: false, root: "/jj", roots: [], status: [], jjRoots: [repo()] });
+  render(<CommitToolWindow />);
+  fireEvent.mouseDown(screen.getByText("a.ts"));
+  const before = await withCaret(5);
+  act(() => useVcs.setState((s) => ({ jjRoots: [repo()], version: s.version + 1 })));
+  await settle();
+  expect(await pane(1)).toBe(before);
+  expect(before.state.selection.main.head).toBe(5);
+});
+
+it.each([true, false])("installs shared revision navigation only for pinned jj snapshot text (%s)", async (jj) => {
+  const navigated: unknown[] = [];
+  const off = registerEditorContribution({
+    id: "test.jj-revision-navigation",
+    extensions: () => [],
+    revisionExtensions: (target) =>
+      ViewPlugin.define((view) => {
+        void target(view, 1).then((result) => navigated.push(result));
+        return {};
+      }),
+  });
+  try {
+    const side = {
+      type: "text" as const,
+      text: "foo\nqux\nfoo\n",
+      label: "Snapshot",
+      ...(jj ? { jjBlame: { root: "/jj", path: "/jj/a.ts", commit: "immutable" } } : {}),
+    };
+    render(<DiffEditor input={diffInput({ path: "/jj/a.ts", left: side, right: side })} />);
+    await pane(1);
+    await settle();
+    if (jj) {
+      await waitFor(() => expect(navigated).toHaveLength(2));
+      expect(navigated).toEqual([
+        expect.objectContaining({ path: "/jj/a.ts" }),
+        expect.objectContaining({ path: "/jj/a.ts" }),
+      ]);
+    } else expect(navigated).toEqual([]);
+  } finally {
+    cleanup();
+    off();
+  }
 });

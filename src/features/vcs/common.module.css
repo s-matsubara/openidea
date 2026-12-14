@@ -730,6 +730,10 @@
   flex: 1;
   min-width: 0;
 }
+/* The row's gap already spaces it; the parent raises it over `.repoColor`, which comes later in this file. */
+.pushRepoRow > .pushRepoColor {
+  margin: 0;
+}
 .pushRepoLabel,
 .pushSourceBranch {
   display: block;
@@ -977,4 +981,14 @@
   max-height: 120px;
   overflow: auto;
   white-space: pre-wrap;
+}
+
+/* A repository's colour square, by default in a 16px icon's place so its row stays aligned with the others. */
+.repoColor {
+  flex: none;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 2px;
 }
