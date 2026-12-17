@@ -265,3 +265,36 @@ test("server signatures belong to this run and gate publication", async () => {
     }
   }
 });
+
+test("desktop checkout hides mobile config while retaining the mobile source and build wrapper", () => {
+  const root = mkdtempSync(join(tmpdir(), "openidea-desktop-config-"));
+  try {
+    for (const file of ["mobile/tauri.conf.json", "src-tauri/tauri.conf.json", "package.json", "scripts/tauri.ts"]) {
+      const source = new URL(`../${file}`, import.meta.url);
+      mkdirSync(join(root, file, ".."), { recursive: true });
+      writeFileSync(join(root, file), readFileSync(source));
+    }
+    const desktop = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"));
+    const mobile = JSON.parse(readFileSync(join(root, "mobile/tauri.conf.json"), "utf8"));
+    assert.notEqual(mobile.productName, desktop.productName);
+    const packages = readFileSync(join(root, "package.json"), "utf8");
+    const wrapper = readFileSync(join(root, "scripts/tauri.ts"), "utf8");
+    const result = spawnSync("bash", ["-eu", "-c", block("- name: Hide the mobile app's config", "run")], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    // tauri-action's first-config search now has exactly one result.
+    assert.throws(() => readFileSync(join(root, "mobile/tauri.conf.json")), { code: "ENOENT" });
+    assert.equal(JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8")).productName, "OpenIDEA");
+    assert.equal(desktop.version, JSON.parse(packages).version);
+    assert.equal(readFileSync(join(root, "package.json"), "utf8"), packages);
+    assert.equal(readFileSync(join(root, "scripts/tauri.ts"), "utf8"), wrapper);
+    assert.ok(readFileSync(new URL("../mobile/tauri.conf.json", import.meta.url)).length);
+    assert.ok(
+      workflow.indexOf("- name: Hide the mobile app's config") < workflow.indexOf("uses: tauri-apps/tauri-action@"),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

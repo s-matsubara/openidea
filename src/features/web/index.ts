@@ -19,6 +19,7 @@ import {
   registerTextEditorWrapper,
   useTextEditorWrappers,
 } from "@/workbench/contributions";
+import { activateSettingsPages } from "./settingsPages";
 import { FileApiConfirmHost } from "./FileApiConfirmDialog";
 import { dropFileApiConfirm, enqueueFileApiConfirm, useFileApiConfirm } from "./fileApiConfirm";
 import { activeEditor, registerEditorContribution } from "@/editor/api";
@@ -81,7 +82,10 @@ function browserMenu(path: string): MenuItem {
 
 export function activate(): () => void {
   void loadBrowsers();
+  window.addEventListener("focus", loadBrowsers);
   const disposers = [
+    () => window.removeEventListener("focus", loadBrowsers),
+    activateSettingsPages(),
     registerOverlay({ id: "web.fileApiConfirm", component: FileApiConfirmHost }),
     onIdeEvent("fileApiConfirm", (e) =>
       enqueueFileApiConfirm({ id: e.id, source: e.source, path: e.path, line: e.line }),

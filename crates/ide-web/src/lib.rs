@@ -15,8 +15,10 @@
 
 mod browsers;
 pub mod file_api;
+mod registrations;
 mod server;
 
 pub use browsers::{Browser, installed, open};
 pub use file_api::{DEFAULT_PORT, FileApiHandler, FileApiRequest, PORT_FALLBACK_RANGE, normalize_port};
+pub use registrations::{BrowserRegistry, RegisteredBrowser};
 pub use server::WebServer;

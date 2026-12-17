@@ -2855,6 +2855,9 @@ export const commands = {
 	vcsWorktrees: (repo: string | null) => typedError<Worktree[], IdeError>(__TAURI_INVOKE("vcs_worktrees", { repo })),
 	/**  Create Patch › Save to file. */
 	vcsWritePatch: (path: string, patch: string, encoding: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_write_patch", { path, patch, encoding })),
+	webBrowserAdd: () => typedError<null, IdeError>(__TAURI_INVOKE("web_browser_add")),
+	webBrowserRegistrations: () => typedError<RegisteredBrowser[], IdeError>(__TAURI_INVOKE("web_browser_registrations")),
+	webBrowserRemove: (id: string) => typedError<null, IdeError>(__TAURI_INVOKE("web_browser_remove", { id })),
 	/**  The browsers installed on this machine. */
 	webBrowsers: () => typedError<Browser[], IdeError>(__TAURI_INVOKE("web_browsers")),
 	/**
@@ -14263,6 +14266,13 @@ export type ReferencesIncomplete =
 "filesSkipped" | 
 /**  A native query failed; indexed anchors are still available. */
 "serverFailed";
+
+export type RegisteredBrowser = {
+	id: string,
+	name: string,
+	path: string,
+	available?: boolean,
+};
 
 export type RegisteredRunTarget = {
 	/**  Opaque selector id, namespaced by the host. */

@@ -42,3 +42,14 @@ fn export_command_snapshot() {
         std::fs::write(&target, out).expect("failed to write the command snapshot");
     }
 }
+
+#[test]
+fn browser_registration_and_launch_stay_on_the_desktop() {
+    for name in ["web_browser_add", "web_browser_remove", "web_browser_registrations", "web_browsers", "web_open"] {
+        let command = openidea_lib::declarations().iter().find(|c| c.name == name).expect("registered browser command");
+        assert!(matches!(command.placement, Placement::Desktop), "{name} must not be routed to an SSH host");
+        assert!(matches!(command.mode, Mode::Async | Mode::Spawn), "{name} must not block the UI thread");
+    }
+    let url = openidea_lib::declarations().iter().find(|c| c.name == "web_url").unwrap();
+    assert!(matches!(url.placement, Placement::ProjectHost));
+}

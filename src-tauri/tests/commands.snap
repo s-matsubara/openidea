@@ -1108,6 +1108,9 @@ vcs_watch_commit_messages                    always             project_host bin
 vcs_worktree_include                         always             project_host bindings async
 vcs_worktrees                                always             project_host bindings async
 vcs_write_patch                              always             project_host bindings async
+web_browser_add                              always             desktop      bindings async
+web_browser_registrations                    always             desktop      bindings async
+web_browser_remove                           always             desktop      bindings async
 web_browsers                                 always             desktop      bindings async
 web_css_variables                            always             project_host bindings async
 web_file_api_confirm                         always             desktop      bindings sync

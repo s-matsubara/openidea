@@ -104,6 +104,13 @@ pub fn open(url: &str, id: Option<&str>) -> IdeResult<()> {
             Some(locate(known).ok_or_else(|| IdeError::unavailable(format!("{} is not installed", known.name)))?)
         }
     };
+    open_app(url, app.as_deref())
+}
+
+pub(crate) fn open_app(url: &str, app: Option<&std::path::Path>) -> IdeResult<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://")) {
+        return Err(IdeError::invalid("not a web URL"));
+    }
     #[cfg(target_os = "linux")]
     let result = spawn_with_host_env(match &app {
         None => open::commands(url),
@@ -146,6 +153,16 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), KNOWN.len());
+    }
+
+    #[test]
+    fn launcher_passes_the_url_as_one_argument_without_a_shell() {
+        let url = "https://example.com/path?q=';$(touch nope)&x=1";
+        let command = open::with_command(url, "/Applications/Dia.app");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args.iter().filter(|arg| **arg == std::ffi::OsStr::new(url)).count(), 1);
+        assert_ne!(command.get_program(), std::ffi::OsStr::new("sh"));
+        assert_ne!(command.get_program(), std::ffi::OsStr::new("/bin/sh"));
     }
 
     #[test]

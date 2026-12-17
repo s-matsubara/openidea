@@ -6148,7 +6148,6 @@
   "HTTP test failed": "HTTP test failed",
   "{count} HTTP tests failed": "{count} HTTP tests failed",
   "Method": "Method",
-  "Module": "Module",
   "Module…": "Module…",
   "No endpoints found": "No endpoints found",
   "No endpoints match the filters": "No endpoints match the filters",
@@ -6832,5 +6831,11 @@
   "The project has no Packages/manifest.json": "The project has no Packages/manifest.json",
   "Packages/manifest.json is not a valid package manifest": "Packages/manifest.json is not a valid package manifest",
   "This is not a Unity project": "This is not a Unity project",
-  "Save Packages/manifest.json first, then try again.": "Save Packages/manifest.json first, then try again."
+  "Save Packages/manifest.json first, then try again.": "Save Packages/manifest.json first, then try again.",
+  "Additional browsers are saved immediately on this device only. They are not synced with projects or remote hosts.": "Additional browsers are saved immediately on this device only. They are not synced with projects or remote hosts.",
+  "Add Browser…": "Add Browser…",
+  "Select an installed macOS browser application, such as Dia. Additional browser registration is currently available on macOS only.": "Select an installed macOS browser application, such as Dia. Additional browser registration is currently available on macOS only.",
+  "Moved or uninstalled. Remove this entry and add the application again.": "Moved or uninstalled. Remove this entry and add the application again.",
+  "Remove browser {name}": "Remove browser {name}",
+  "Browsers": "Browsers"
 }

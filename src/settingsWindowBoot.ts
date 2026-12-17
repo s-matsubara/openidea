@@ -9,6 +9,7 @@ import { activateSettingsWindow } from "./features/settings/settingsWindow";
 import { SettingsWindow } from "./features/settings/window/SettingsWindow";
 import { activateAskpassPrompts } from "./features/ssh/askpassPrompts";
 import { activateSettingsPages as vcsPages } from "./features/vcs/settingsPages";
+import { activateSettingsPages as browserPages } from "./features/web/settingsPages";
 import { activateList } from "./windowBoot";
 import { provideEmbeddedTerminal } from "./workbench/contributions";
 
@@ -37,6 +38,7 @@ export function bootSettingsWindow(parent: string): ComponentType {
     ["terminal", embeddedTerminal],
     ["vcs", vcsPages],
     ["database", databasePages],
+    ["browsers", browserPages],
     // Test Connection may ask for an SSH key's passphrase here.
     ["askpass", activateAskpassPrompts],
   ]);

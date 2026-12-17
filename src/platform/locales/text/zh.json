@@ -13745,5 +13745,11 @@
   "The project has no Packages/manifest.json": "此项目没有 Packages/manifest.json",
   "Packages/manifest.json is not a valid package manifest": "Packages/manifest.json 不是有效的包清单",
   "This is not a Unity project": "这不是 Unity 项目",
-  "Save Packages/manifest.json first, then try again.": "请先保存 Packages/manifest.json，然后重试。"
+  "Save Packages/manifest.json first, then try again.": "请先保存 Packages/manifest.json，然后重试。",
+  "Additional browsers are saved immediately on this device only. They are not synced with projects or remote hosts.": "添加的浏览器会立即保存在此设备上，不会与项目或远程主机同步。",
+  "Add Browser…": "添加浏览器…",
+  "Select an installed macOS browser application, such as Dia. Additional browser registration is currently available on macOS only.": "选择已安装的 macOS 浏览器应用，例如 Dia。目前仅支持在 macOS 上添加浏览器。",
+  "Moved or uninstalled. Remove this entry and add the application again.": "已移动或卸载。请删除此条目并重新添加应用。",
+  "Remove browser {name}": "移除浏览器 {name}",
+  "Browsers": "浏览器"
 }
