@@ -16,9 +16,11 @@ import type {
   SessionSchedule,
 } from "@/bindings";
 import { call, commands, isTauri, onIdeEvent } from "@/platform/ipc";
+import { ask } from "@/workbench/messages";
+import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
-import { isRemoteWindow } from "@/platform/remote";
-import { editorService } from "@/workbench/contributions";
+import { isRemoteWindow, useRemote } from "@/platform/remote";
+import { editorService, notifications } from "@/workbench/contributions";
 import { AUTOMATIONS_KEY, AUTOMATIONS_KIND, isBusy, isInterrupted } from "./model";
 
 export type AutomatedRunFilter = "attention" | "all" | "hidden";
@@ -664,6 +666,8 @@ export interface AutomationDialogRequest {
   prefillSettings: AutomationSettingsPrefill | null;
 }
 
+export const AUTOMATION_PROMPT_KIND = "agent-automation-prompt";
+
 interface AutomationsState {
   loaded: boolean;
   error: string | null;
@@ -673,6 +677,9 @@ interface AutomationsState {
   focusSeq: number;
   automatedRunFilter: AutomatedRunFilter;
   dialog: AutomationDialogRequest;
+  draftName: string;
+  draftPrompt: string;
+  promptEditor: "inline" | "tab" | "returned";
 }
 
 export const useAutomations = create<AutomationsState>(() => ({
@@ -683,6 +690,9 @@ export const useAutomations = create<AutomationsState>(() => ({
   focusAutomationId: null,
   focusSeq: 0,
   automatedRunFilter: typeof window === "undefined" ? "attention" : readStoredFilter(),
+  draftName: "",
+  draftPrompt: "",
+  promptEditor: "inline",
   dialog: {
     open: false,
     editing: null,
@@ -705,7 +715,10 @@ export function setAutomationsTab(tab: "schedules" | "runs"): void {
   useAutomations.setState({ activeTab: tab });
 }
 
-export function openAutomations(opts?: { tab?: "schedules" | "runs"; automationId?: string | null }): void {
+export async function openAutomations(opts?: {
+  tab?: "schedules" | "runs";
+  automationId?: string | null;
+}): Promise<void> {
   if (opts?.tab || opts?.automationId !== undefined) {
     useAutomations.setState((s) => ({
       activeTab: opts.tab ?? s.activeTab,
@@ -713,7 +726,7 @@ export function openAutomations(opts?: { tab?: "schedules" | "runs"; automationI
       focusSeq: opts.automationId ? s.focusSeq + 1 : s.focusSeq,
     }));
   }
-  void editorService().openInput({
+  await editorService().openInput({
     kind: AUTOMATIONS_KIND,
     key: AUTOMATIONS_KEY,
     data: {},
@@ -726,7 +739,18 @@ export function openAutomationDialog(opts?: {
   prefillName?: string;
   prefillSettings?: AutomationSettingsPrefill | null;
 }): void {
+  const current = useAutomations.getState();
+  if (current.promptEditor === "tab") {
+    if (!opts?.editing || opts.editing.id !== current.dialog.editing?.id) {
+      notifications().notify({ level: "info", title: tx("Finish editing the current automation first.") });
+    }
+    void backToAutomation();
+    return;
+  }
   useAutomations.setState({
+    draftName: opts?.editing?.name ?? opts?.prefillName ?? "",
+    draftPrompt: opts?.editing?.prompt.text ?? opts?.prefillPrompt ?? "",
+    promptEditor: "inline",
     dialog: {
       open: true,
       editing: opts?.editing ?? null,
@@ -737,10 +761,61 @@ export function openAutomationDialog(opts?: {
   });
 }
 
+export async function confirmDiscardAutomationPrompt(): Promise<boolean> {
+  const { dialog, draftPrompt, promptEditor } = useAutomations.getState();
+  if (
+    !dialog.open ||
+    promptEditor === "inline" ||
+    draftPrompt === (dialog.editing?.prompt.text ?? dialog.prefillPrompt)
+  )
+    return true;
+  const { button } = await ask({
+    title: tx("Unsaved prompt changes"),
+    body: tx("Discard your changes to the automation prompt?"),
+    buttons: [
+      { id: "discard", label: tx("Discard Changes") },
+      { id: "cancel", label: tx("Cancel"), primary: true },
+    ],
+    icon: "warning",
+  });
+  return button === "discard";
+}
+
 export function closeAutomationDialog(): void {
   useAutomations.setState((s) => ({
     dialog: { ...s.dialog, open: false },
+    draftName: "",
+    draftPrompt: "",
+    promptEditor: "inline",
   }));
+}
+
+export function setAutomationPrompt(text: string): void {
+  useAutomations.setState({ draftPrompt: text });
+}
+
+export async function openAutomationPrompt(): Promise<void> {
+  const { draftName } = useAutomations.getState();
+  useAutomations.setState({ promptEditor: "tab" });
+  try {
+    await editorService().openInput({
+      kind: AUTOMATION_PROMPT_KIND,
+      key: AUTOMATION_PROMPT_KIND,
+      data: draftName.trim(),
+      skipReopen: true,
+    });
+  } catch (error) {
+    useAutomations.setState({ promptEditor: "returned" });
+    notifications().notify({
+      level: "error",
+      title: tx("Could not open the prompt editor."),
+      body: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+export async function backToAutomation(): Promise<void> {
+  await editorService().closeInput?.(AUTOMATION_PROMPT_KIND);
 }
 
 let eventsSubscribed = false;
@@ -778,6 +853,7 @@ export async function loadMoreRuns(backend: AutomationsBackend = defaultAutomati
 export function useAutomationsSync(backend: AutomationsBackend = defaultAutomationsBackend): void {
   const root = useProject((s) => s.project?.root);
   const trusted = useProject((s) => s.project?.trusted);
+  const session = useRemote((s) => s.session);
   useEffect(() => {
     void refreshAutomations(backend);
     if (!eventsSubscribed && isTauri() && typeof onIdeEvent === "function") {
@@ -786,7 +862,7 @@ export function useAutomationsSync(backend: AutomationsBackend = defaultAutomati
         void refreshAutomations(backend);
       });
     }
-  }, [root, trusted, backend]);
+  }, [root, trusted, session, backend]);
 }
 
 /** Returns the single latest non-archived task id per automation schedule (by runNumber, then updatedMs). */

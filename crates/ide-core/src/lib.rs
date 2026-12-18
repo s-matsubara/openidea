@@ -42,6 +42,7 @@ pub mod utf8;
 pub mod version;
 
 pub mod version_managers;
+pub mod web_server_settings;
 pub mod workflow_settings;
 pub mod wsl;
 

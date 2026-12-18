@@ -198,7 +198,7 @@ it("routes workspace discovery and writes to the selected host, with distinct sa
   try {
     const found = await call(commands.workspaceDiscoverProjects(1, [path]));
     expect(found.direct).toEqual([hosts.remote.discovered]);
-    await call(commands.workspaceCreate("/work/workspace", "Workspace", found.direct));
+    await call(commands.workspaceCreate("/work/workspace", "Workspace", found.direct, false));
     expect(hosts.remote.workspaces.get("/work/workspace")).toEqual([hosts.remote.discovered]);
     expect(hosts.local.workspaces.size).toBe(0);
     disableRemote();

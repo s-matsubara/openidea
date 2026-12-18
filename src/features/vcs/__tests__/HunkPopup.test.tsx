@@ -33,6 +33,8 @@ const hunks: LineHunk[] = [
 function open(jj = true, readOnly = false) {
   useVcs.setState({
     available: true,
+    // The scheduled gutter refresh clears markers for files outside a known repository.
+    roots: jj ? [] : ["/repo"],
     kinds: { "/repo": jj ? "jj" : "git" },
     jjRoots: jj
       ? [

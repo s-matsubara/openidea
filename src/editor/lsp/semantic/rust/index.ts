@@ -141,10 +141,42 @@ function syntaxRole(node: SyntaxNode, text: string): RustColorRole | undefined {
   return lexical.get(node.name);
 }
 
+const RUST_CLASS: Record<string, string> = {
+  macro: "cm-sem-rust-macro",
+  selfKeyword: "cm-sem-rust-self",
+  selfParameter: "cm-sem-rust-self",
+  enum: "cm-sem-rust-enum",
+  enumMember: "cm-sem-rust-enum-variant",
+  interface: "cm-sem-rust-trait",
+  typeParameter: "cm-sem-rust-type-parameter",
+  lifetime: "cm-sem-rust-lifetime",
+  attribute: "cm-sem-annotation",
+  attributeBracket: "cm-sem-annotation",
+  builtinAttribute: "cm-sem-annotation",
+  deriveHelper: "cm-sem-annotation",
+  // The `{` `}` of a placeholder in a format string (`println!("{code}")`).
+  formatSpecifier: "cm-sem-rust-format-specifier",
+};
+
 const rustSemantics: LanguageSemantics = {
   tokenClasses(token) {
+    const { type, modifiers, classes } = token;
+    const builtin = classes.indexOf("cm-sem-builtin");
+    if (type === "builtinType") {
+      if (builtin < 0) classes.push("cm-sem-builtin");
+    } else if (builtin >= 0) classes.splice(builtin, 1);
+    if (Object.hasOwn(RUST_CLASS, type)) classes.push(RUST_CLASS[type]!);
+    // `#[derive(Debug, Error)]`: a standard derive names its trait, another one its macro.
+    if (type === "derive")
+      classes.push(modifiers.includes("defaultLibrary") ? "cm-sem-rust-trait" : "cm-sem-rust-macro");
+    if (type === "comment" && modifiers.includes("documentation")) classes.push("cm-sem-rust-doc-comment");
+    // A variable named in a format string lies inside the string literal: without a colour of its
+    // own it would show the string's.
+    if (type === "variable" && !classes.includes("cm-sem-variable")) classes.unshift("cm-sem-variable");
+    if (modifiers.includes("trait") && (type === "method" || type === "function"))
+      classes.push("cm-sem-rust-trait-method");
     const role = tokenRole(token);
-    if (role) token.classes.push(`cm-sem-rust-${role}`);
+    if (role && !classes.includes(`cm-sem-rust-${role}`)) token.classes.push(`cm-sem-rust-${role}`);
   },
   fallbackRanges(tree, doc) {
     const ranges: SemanticRange[] = [];

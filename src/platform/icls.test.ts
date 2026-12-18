@@ -17,6 +17,7 @@ import { colorSchemeItems } from "@/workbench/quickSwitch";
 import { useProject } from "./project";
 import type { Settings } from "./ipc";
 import { isClientSetting } from "./clientSettings";
+import { languageDefaultsCss } from "@/test/colorScheme";
 
 const fixture = (name: string, ext = "icls") =>
   readFileSync(`src/platform/__fixtures__/colorSchemes/${name}.${ext}`, "utf8");
@@ -137,6 +138,14 @@ describe(".icls schemes", () => {
       "json.keyword",
     ])
       expect(exported.attributes[id]).toEqual(scheme.attributes[id]);
+  });
+
+  it("inherits the C# and Rust palettes when importing a Darcula child", () => {
+    const { scheme } = parseIcls('<scheme name="My dark" parent_scheme="Darcula" />');
+    const css = schemeCss("custom-darcula", undefined, null, { "custom-darcula": scheme });
+    expect(css).toContain('.cm-editor[data-language="C#"]');
+    expect(css).toContain("--syn-keyword: #6c95eb !important");
+    expect(css).toContain("--syn-rust-macro: #4eade5 !important");
   });
 
   it("round trips Python docstring tags with the Python attribute key and keywords with an extension key", () => {
@@ -586,8 +595,8 @@ describe(".icls schemes", () => {
     ["1", "underline"],
     ["2", "wave"],
     ["3", "strikeout"],
-    ["4", "underline"],
-    ["5", "underline"],
+    ["4", "boldUnderline"],
+    ["5", "boldDotted"],
     ["6", undefined],
   ] as const)("imports IntelliJ effect type %s as %s", (code, effect) => {
     const { scheme } = parseIcls(`<scheme name="Effects"><attributes>
@@ -620,6 +629,23 @@ describe(".icls schemes", () => {
     const attrs = parseIcls(xml).scheme.attributes;
     expect(attrs.keyword).toMatchObject({ effect: "underline", effectColor: "#aadd88" });
     expect(attrs.error).toEqual({ effect: "wave", effectColor: "#ff6655" });
+  });
+
+  it("round trips the bold underline and the dotted line through IntelliJ's codes 4 and 5", () => {
+    const { id, customs } = importScheme({}, parseIcls(fixture("forest")).scheme);
+    const xml = exportIcls(id, customs, {
+      keyword: { effect: "boldUnderline", effectColor: "#aa1122" },
+      number: { effect: "boldDotted", effectColor: "#112233" },
+    });
+    const type = (name: string) =>
+      new DOMParser()
+        .parseFromString(xml, "application/xml")
+        .querySelector(`option[name="${name}"] option[name="EFFECT_TYPE"]`)
+        ?.getAttribute("value");
+    expect([type("DEFAULT_KEYWORD"), type("DEFAULT_NUMBER")]).toEqual(["4", "5"]);
+    const attrs = parseIcls(xml).scheme.attributes;
+    expect(attrs.keyword).toMatchObject({ effect: "boldUnderline", effectColor: "#aa1122" });
+    expect(attrs.number).toMatchObject({ effect: "boldDotted", effectColor: "#112233" });
   });
 
   it("exports no effect whose colour was cleared", () => {
@@ -855,7 +881,7 @@ describe(".icls schemes", () => {
       const deleted = deleteScheme(customs, overrides, id, id);
       expect(deleted).toEqual({ customs: {}, overrides: {}, selected: "theme-default" });
       expect(effectiveScheme(id, root, deleted.customs)).toBe(theme);
-      expect(schemeCss(deleted.selected, deleted.overrides, root, deleted.customs)).toBe("");
+      expect(schemeCss(deleted.selected, deleted.overrides, root, deleted.customs)).toBe(languageDefaultsCss(theme));
       expect(deleteScheme(customs, overrides, "light", id).selected).toBe("light");
     }
   });

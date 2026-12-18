@@ -36,6 +36,7 @@ import {
   comparisonPaneIds,
   type BranchComparisonData,
 } from "./CompareBranches";
+import { registerPerforce } from "./perforce";
 import {
   controlLabel,
   controlOperation,
@@ -364,6 +365,8 @@ export function installUnavailableReposNotice(): () => void {
             label: tx("Retry"),
             run: () => {
               void refreshNow();
+              // Drops worktrees Git removed; the backend's VcsChanged refreshes again when it does.
+              void call(commands.vcsRefreshRoots()).catch(() => undefined);
               void executeAction("project.refresh");
             },
           },
@@ -470,6 +473,7 @@ export function activate(): () => void {
     ),
     registerVcsActions(),
     installHunkPopup(),
+    registerPerforce(),
     activateSettingsPages(),
     registerLocalHistoryActions(),
     installChangelists(),
@@ -512,7 +516,7 @@ export function activate(): () => void {
       kind: "git-merge-diff",
       standalone: true,
       reusesPreviewTab: true,
-      component: lazyComponent(() => import("./GitMergeDiff").then((m) => m.GitMergeDiff)),
+      component: lazyComponent(() => import("./GitMergeDiff").then((m) => m.GitMergeDiffTab)),
       title: (input) => (input.data as { path: string }).path,
       icon: () => "diff",
       restorable: true,

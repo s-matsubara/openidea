@@ -875,3 +875,29 @@ it("reformats only the jj draft through its toolbar and respects the body-limit 
     act(() => useProject.setState({ settings }));
   }
 });
+
+it("completes only checked paths in the Jujutsu description without committing", async () => {
+  const files = ["src/first.ts", "src/second.ts"].map((relPath) => ({
+    path: `/jj/${relPath}`,
+    relPath,
+    unstaged: "modified" as const,
+    staged: null,
+    renamedFrom: null,
+  }));
+  useVcs.setState({ jjRoots: [root({ workingCopy: { ...root().workingCopy!, files } })] });
+  render(<CommitToolWindow />);
+  fireEvent.mouseDown(screen.getByRole("checkbox", { name: "Select first.ts for commit" }), { button: 0 });
+  const input = screen.getByRole("textbox", { name: "Description" });
+  fireEvent.change(input, { target: { value: "Fix " } });
+  fireEvent.keyDown(input, { key: " ", code: "Space", ctrlKey: true });
+  const menu = await screen.findByRole("listbox", { name: "Included files" });
+  expect(menu).toHaveTextContent("src/first.ts");
+  expect(menu).not.toHaveTextContent("second.ts");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toHaveValue("Fix src/first.ts");
+  expect(commit).not.toHaveBeenCalled();
+  fireEvent.input(input, { target: { value: "Fix first" }, inputType: "insertText" });
+  expect(await screen.findByRole("listbox", { name: "Included files" })).toBeInTheDocument();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("listbox", { name: "Included files" })).toBeNull();
+});

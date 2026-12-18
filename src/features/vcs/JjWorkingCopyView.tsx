@@ -1,3 +1,4 @@
+import { useCommitMessageCompletion } from "./CommitMessageCompletion";
 import { editorService } from "@/workbench/contributions";
 import type { ChangeKind, FileStatus, VcsRoot } from "@/bindings";
 import { executeAction, registerAction } from "@/platform/actions";
@@ -107,6 +108,15 @@ export function JjWorkingCopyView() {
   const byRoot = roots.filter(ready).flatMap((root) => {
     const files = root.workingCopy.files.filter((f) => checked.has(f.path));
     return files.length ? [{ root, files }] : [];
+  });
+  const fieldAnchor = useRef<HTMLDivElement>(null);
+  const completion = useCommitMessageCompletion({
+    trailers: false,
+    files: byRoot.flatMap(({ files }) => files),
+    message: description,
+    field: descriptionField,
+    fieldAnchor,
+    onApplied: setDescription,
   });
   const targets = byRoot.map(({ root, files }) => ({
     root: root.root,
@@ -543,7 +553,7 @@ export function JjWorkingCopyView() {
         </SplitPanel>
         <SplitHandle aria-label={tx("Description")} />
         <SplitPanel id="jj-description" defaultSize="30%" minSize="120px">
-          <div className={jjStyles.jjDescription}>
+          <div ref={fieldAnchor} className={jjStyles.jjDescription}>
             <div
               className={clsx(styles.commitBar, jjStyles.jjDescriptionBar)}
               role="group"
@@ -596,14 +606,26 @@ export function JjWorkingCopyView() {
               value={description}
               disabled={busy || !trusted}
               spellCheck
-              onChange={(e) => setDescription(e.target.value)}
+              aria-controls={completion.listboxId}
+              aria-activedescendant={completion.activeOptionId}
+              onBlur={completion.onBlur}
+              onClick={completion.onBlur}
+              onChange={(e) => {
+                setDescription(e.currentTarget.value);
+                const input = e.nativeEvent as InputEvent;
+                if (input.isComposing) completion.onBlur();
+                else completion.onChange(e.currentTarget.value, e.currentTarget, input.inputType === "insertText");
+              }}
               onKeyDown={(e) => {
+                if (completion.onKeyDownFirst(e.nativeEvent, e.currentTarget)) return;
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") completion.onBlur();
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   void runChecked("commit");
                 }
               }}
             />
+            {completion.popup}
             <CommitCheckProblems problems={commitChecks?.problems ?? []} />
             <div className={styles.commitActions}>
               <Button

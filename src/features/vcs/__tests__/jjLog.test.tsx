@@ -551,7 +551,7 @@ it("focuses and refreshes jj history and expands its message without Git request
   const before = history.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Refresh Jujutsu history" }));
   await waitFor(() => expect(history.mock.calls.length).toBeGreaterThan(before));
-  fireEvent.click(screen.getByRole("button", { name: "Maximize Commit Message" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Maximize Commit Message" }));
   const dialog = await screen.findByRole("dialog", { name: "Commit Message" });
   expect(within(dialog).getByText(/日本語 full body/)).toBeInTheDocument();
   expect(within(dialog).getByRole("button", { name: "Copy Change ID" })).toHaveTextContent("stable-c");
@@ -582,4 +582,18 @@ it("copies selected jj changed-file rows without using Git or loading diffs", as
   expect(copy().text).toBe("src/app\na.ts\nb.ts\nREADME.md");
   expect(gitLog).not.toHaveBeenCalled();
   expect(historyDiff).not.toHaveBeenCalled();
+});
+
+it("keeps the selected Jujutsu revision visible when the filter changes", async () => {
+  history.mockResolvedValue(ok([commit("first"), commit("second")]));
+  render(<JjToolWindow />);
+  const row = (await screen.findAllByRole("option"))[1]!;
+  fireEvent.click(row);
+  row.scrollIntoView = vi.fn();
+  const input = screen.getByPlaceholderText("Text or hash");
+  fireEvent.change(input, { target: { value: "second" } });
+  expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  fireEvent.change(input, { target: { value: "" } });
+  expect(row.scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(row).toHaveAttribute("aria-selected", "true");
 });

@@ -168,6 +168,14 @@ export const commands = {
 	 *  For native-config providers (Hermes), writes the agent's own config file directly.
 	 */
 	agentMemorySetAuto: (scope: McpScope, provider: string, mode: AutoMemoryMode) => typedError<AgentMemoryCatalog, IdeError>(__TAURI_INVOKE("agent_memory_set_auto", { scope, provider, mode })),
+	/**  Shared model service profiles. Saved API keys never leave the project host. */
+	agentModelServices: () => typedError<AiCatalog, IdeError>(__TAURI_INVOKE("agent_model_services")),
+	/**
+	 *  Exports OpenTelemetry GenAI (`gen_ai.*`) OTLP/JSON traces for one task (or recent workspace tasks,
+	 *  capped at [`ide_agent::MAX_OTEL_EXPORT_BYTES`]), optionally pushing the payload to the user-scoped
+	 *  `agents.observability.otlpEndpoint`. Requires a trusted project and ignores project-level OTLP settings.
+	 */
+	agentObservabilityExportOtel: (task: string | null, pushOtlp: boolean) => typedError<OtelExportResult, IdeError>(__TAURI_INVOKE("agent_observability_export_otel", { task, pushOtlp })),
 	/**  Reads or updates the project's pins, groups and manual task order. */
 	agentOrganize: (root: IpcPath, revision: number, organization: AgentTaskOrganization | null) => typedError<[boolean, number, AgentTaskOrganization], IdeError>(__TAURI_INVOKE("agent_organize", { root, revision, organization })),
 	/**  Registers a marketplace source (`owner/repo[#ref]`, GitHub URL, or local path) in `scope`. */
@@ -211,6 +219,8 @@ export const commands = {
 	 *  blocking pool.
 	 */
 	agentRefreshModels: (provider: string, force: boolean, model: string | null) => typedError<AgentModelCatalog, IdeError>(__TAURI_INVOKE("agent_refresh_models", { provider, force, model })),
+	/**  Refresh the subscription windows of a connected agent session. */
+	agentRefreshUsageLimits: (task: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_refresh_usage_limits", { task })),
 	/**
 	 *  Installs the registry's current version of agent `id` (also to update it), streaming
 	 *  progress through `on_event`. Cancel with `cancel_request(request)`.
@@ -247,6 +257,14 @@ export const commands = {
 	agentRollbackChanges: (task: string, paths: string[] | null, view: AgentChangesView | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_rollback_changes", { task, paths, view })),
 	/**  Sends a queued message now, interrupting the current turn. */
 	agentSendQueuedNow: (task: string, queued: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_send_queued_now", { task, queued })),
+	/**  The agent's own session id for `task`, for resuming it in the agent's CLI. */
+	agentSessionId: (task: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("agent_session_id", { task })),
+	/**
+	 *  Returns the per-session / per-turn / per-subagent observability report for `task`.
+	 *  Reuses the project's short-lived catalog cache (invalidated on settings/asset mutations or TTL)
+	 *  so streaming UI refreshes avoid rebuilding skill/memory/plugin discovery on every entry.
+	 */
+	agentSessionObservability: (task: string, scope: ObservabilityScope) => typedError<SessionObservabilityReport, IdeError>(__TAURI_INVOKE("agent_session_observability", { task, scope })),
 	/**  Attaches a `Send Later` one-shot or `/loop` recurring schedule to an existing task session. */
 	agentSessionScheduleCreate: (input: CreateSessionScheduleInput) => typedError<SessionSchedule, IdeError>(__TAURI_INVOKE("agent_session_schedule_create", { input })),
 	/**  Cancels and deletes an in-session `Send Later` or `/loop` schedule. */
@@ -275,6 +293,7 @@ export const commands = {
 	agentSetMcpOverrides: (task: string, overrides: { [key in string]: boolean }) => typedError<AgentTask, IdeError>(__TAURI_INVOKE("agent_set_mcp_overrides", { task, overrides })),
 	/**  Updates per-session memory overrides (auto-memory mode and per-entry modes) on `task`. */
 	agentSetMemoryOverrides: (task: string, overrides: AgentMemoryOverrides) => typedError<AgentTask, IdeError>(__TAURI_INVOKE("agent_set_memory_overrides", { task, overrides })),
+	agentSetModelServices: (services: AiCatalog) => typedError<AiCatalog, IdeError>(__TAURI_INVOKE("agent_set_model_services", { services })),
 	/**
 	 *  Overrides the recovery / network auto-retry window (`None` = global default,
 	 *  `Some(0)` = Off / Ask, `Some(minutes)` = override) for `task`.
@@ -334,6 +353,10 @@ export const commands = {
 	agentSwarmResume: (swarm: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_swarm_resume", { swarm })),
 	/**  Stops every member's turn; nobody is woken until the swarm is resumed. */
 	agentSwarmStop: (swarm: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_swarm_stop", { swarm })),
+	/**  Explicit, potentially billable test of one model. */
+	agentTestModel: (service: AiService, model: AiModel) => typedError<null, IdeError>(__TAURI_INVOKE("agent_test_model", { service, model })),
+	/**  Lists models without sending a prompt or saving edits. */
+	agentTestModelService: (service: AiService) => typedError<string[], IdeError>(__TAURI_INVOKE("agent_test_model_service", { service })),
 	/**
 	 *  Undo Accept: puts back the bytes `agent_accept_changes` replaced in the local checkout,
 	 *  leaving untouched any file edited by the user afterwards.
@@ -344,10 +367,38 @@ export const commands = {
 	agentUnqueue: (task: string, queued: string) => typedError<AgentQueued, IdeError>(__TAURI_INVOKE("agent_unqueue", { task, queued })),
 	/**  Stops the events of a window that closed. */
 	agentUnsubscribe: (subscriber: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_unsubscribe", { subscriber })),
+	/**
+	 *  Returns the cross-task workspace observability rollup (Dead-Weight Context Report,
+	 *  Reliability & Latency Hotspots, and Unified Plugin Impact).
+	 *  Reuses cached per-task records from `<store_dir>/observability-index.jsonl` when both
+	 *  `updated_ms` and the live `catalog_fingerprint` match, snapshotting only stale tasks.
+	 */
+	agentWorkspaceObservability: (filter: WorkspaceObservabilityFilter) => typedError<WorkspaceObservabilityReport, IdeError>(__TAURI_INVOKE("agent_workspace_observability", { filter })),
 	/**  Locate Duplicates over the files of `scope`. */
 	analysisLocateDuplicates: (request: RequestId, scope: SearchScope, options: DuplicateOptions) => typedError<DuplicatesReport, IdeError>(__TAURI_INVOKE("analysis_locate_duplicates", { request, scope, options })),
+	/**
+	 *  Debug (E1): with `activity`, starts `application_id` on `serial` waiting for a debugger
+	 *  (`am start -D`); else attaches to its running process (`pid`, or one of the app's).
+	 *  Waits for the app's VM in `adb jdwp` and forwards a local port to it, which the JDWP debug
+	 *  adapter attaches to. Cancelling the request (Stop while waiting) stops an app it started.
+	 *  `stop_app`: the session's end force-stops the app though this didn't start it (a run did).
+	 */
+	androidDebugStart: (request: RequestId, serial: string, applicationId: string, activity: string | null, pid: number | null, stopApp: boolean) => typedError<AndroidDebugTarget, IdeError>(__TAURI_INVOKE("android_debug_start", { request, serial, applicationId, activity, pid, stopApp })),
+	/**
+	 *  Ends the debug session [`android_debug_start`] set up for `application_id` on `serial` at
+	 *  `port`: removes its forward and force-stops the app when it was started for the session. Only
+	 *  what the backend recorded is undone. Succeeds when the device is gone.
+	 */
+	androidDebugStop: (serial: string, applicationId: string, port: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_debug_stop", { serial, applicationId, port })),
 	/**  Devices `adb` knows about, online ones first. */
 	androidDevices: () => typedError<AndroidDevice[], IdeError>(__TAURI_INVOKE("android_devices")),
+	/**  Why the emulator this IDE last started for `avd` has ended (its last output); `None` while it runs. */
+	androidEmulatorExit: (avd: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("android_emulator_exit", { avd })),
+	/**
+	 *  Starts AVD `avd`; `cold_boot` ignores its saved snapshot. Returns once the emulator process
+	 *  is running, not when the device is online.
+	 */
+	androidLaunchAvd: (avd: string, coldBoot: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("android_launch_avd", { avd, coldBoot })),
 	/**
 	 *  Follows `serial`'s log until the request is cancelled, in batches of lines.
 	 *  `clear` empties the device's buffers first.
@@ -359,10 +410,24 @@ export const commands = {
 	 */
 	androidModules: () => typedError<AndroidModule[], IdeError>(__TAURI_INVOKE("android_modules")),
 	/**
+	 *  Wi-Fi debugging: `adb pair` with the pairing code (skipped when `code` is empty), then
+	 *  `adb connect` to `address` (skipped when empty). Returns what adb answered.
+	 */
+	androidPairWifi: (pairingAddress: string, code: string, address: string) => typedError<string[], IdeError>(__TAURI_INVOKE("android_pair_wifi", { pairingAddress, code, address })),
+	/**  Devices and AVDs for the run device chooser; running AVDs carry their emulator's serial. */
+	androidRunTargets: () => typedError<AndroidRunTargets, IdeError>(__TAURI_INVOKE("android_run_targets")),
+	/**
 	 *  The project's Android SDK and what it lacks (Settings › Languages & Frameworks › Android).
 	 *  Only reads files.
 	 */
 	androidSdkStatus: () => typedError<AndroidSdkStatus, IdeError>(__TAURI_INVOKE("android_sdk_status")),
+	/**  Asks emulator `serial` (`emulator-5554`) to quit. */
+	androidStopEmulator: (serial: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_stop_emulator", { serial })),
+	/**
+	 *  Uninstalls `application_id` from `serial`: what an Android App run offers, after the user
+	 *  confirmed, when the installed app's signature or version blocks the install.
+	 */
+	androidUninstall: (serial: string, applicationId: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_uninstall", { serial, applicationId })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
 	/**  A window vetoed the quit (user cancelled its unsaved-changes prompt). */
 	appCancelQuit: () => __TAURI_INVOKE<void>("app_cancel_quit"),
@@ -441,6 +506,11 @@ export const commands = {
 	 *  cancellable with `cancel_request(request)`.
 	 */
 	buildDotnetPublish: (file: string, options: string[], request: RequestId, clear: string[], onEvent: Channel<BuildEvent>) => typedError<BuildResult, IdeError>(__TAURI_INVOKE("build_dotnet_publish", { file, options, request, clear, onEvent })),
+	/**
+	 *  Render a T4 template with `t4` (dotnet-t4), streaming like a build; cancellable with
+	 *  `cancel_request(request)`. Fails with a missing-tool error when `t4` is not installed.
+	 */
+	buildDotnetT4: (file: string, request: RequestId, clear: string[], onEvent: Channel<BuildEvent>) => typedError<BuildResult, IdeError>(__TAURI_INVOKE("build_dotnet_t4", { file, request, clear, onEvent })),
 	/**  Maven and Gradle projects of the window's project, from the build files plus the last sync. */
 	buildModel: () => typedError<BuildModel, IdeError>(__TAURI_INVOKE("build_model")),
 	/**
@@ -453,9 +523,10 @@ export const commands = {
 	/**
 	 *  Runs Maven (`help:effective-pom dependency:tree`) or Gradle (`tasks --all`) in the
 	 *  background, reporting progress on `on_progress`; cancellable with `cancel_request(request)`.
-	 *  Returns the refreshed model; a failed build is reported in its `syncError`.
+	 *  Returns the refreshed model, none with `skip_model` (a reload of several members wants only
+	 *  the last one's); a failed build is reported in its `syncError`.
 	 */
-	buildSync: (tool: BuildTool, request: RequestId, offline: boolean, profiles: string[], buildDir: string | null, onProgress: Channel<SyncProgress>) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("build_sync", { tool, request, offline, profiles, buildDir, onProgress })),
+	buildSync: (tool: BuildTool, request: RequestId, offline: boolean, profiles: string[], buildDir: string | null, onProgress: Channel<SyncProgress>, skipModel: boolean) => typedError<BuildModel | null, IdeError>(__TAURI_INVOKE("build_sync", { tool, request, offline, profiles, buildDir, onProgress, skipModel })),
 	/**  Read-only, and the welcome window shows it too: no project needed. */
 	cachesLocalDataInfo: () => typedError<LocalDataInfo, IdeError>(__TAURI_INVOKE("caches_local_data_info")),
 	/**  Schedules the invalidation for the next start (`None` cancels a pending one). */
@@ -484,6 +555,8 @@ export const commands = {
 	 *  enabled state.
 	 */
 	clipboardHasImage: () => __TAURI_INVOKE<boolean>("clipboard_has_image"),
+	/**  Whether the clipboard offers plain text, without requesting its contents on focus. */
+	clipboardHasText: () => typedError<boolean, IdeError>(__TAURI_INVOKE("clipboard_has_text")),
 	/**
 	 *  The clipboard's image as a PNG data URL: for a paste whose event carried no files
 	 *  (WebKitGTK leaves `clipboardData` empty for a raw image, a screenshot), and for
@@ -793,8 +866,8 @@ export const commands = {
 	docFlutterOutline: (doc: DocId) => typedError<OutlineItem[] | null, IdeError>(__TAURI_INVOKE("doc_flutter_outline", { doc })),
 	docFolding: (doc: DocId) => typedError<FoldRange[], IdeError>(__TAURI_INVOKE("doc_folding", { doc })),
 	/**
-	 *  Tree-sitter highlighting for languages the UI has no CodeMirror mode for;
-	 *  empty when the grammar has no highlights query or the document is large.
+	 *  Tree-sitter/built-in highlighting for languages the UI has no CodeMirror
+	 *  mode for (or supplements); empty without a query/parser or on large documents.
 	 */
 	docHighlights: (doc: DocId) => typedError<SyntaxHighlights, IdeError>(__TAURI_INVOKE("doc_highlights", { doc })),
 	/**
@@ -914,6 +987,13 @@ export const commands = {
 	/**  Disk usage per volume name (`docker system df -v`). */
 	dockerVolumeSizes: (endpoint: DockerEndpoint) => typedError<{ [key in string]: string }, IdeError>(__TAURI_INVOKE("docker_volume_sizes", { endpoint })),
 	/**
+	 *  Streams the System.Runtime counters of `target`'s .NET program to `on_update` until the
+	 *  program exits or request `request` is cancelled; `dotnet-counters` then stops.
+	 */
+	dotnetCounters: (request: RequestId, target: DotnetTarget, onUpdate: Channel<DotnetCounters>) => typedError<null, IdeError>(__TAURI_INVOKE("dotnet_counters", { request, target, onUpdate })),
+	/**  Writes a `.gcdump` heap snapshot of `target`'s .NET program and reads its statistics. */
+	dotnetGcdump: (request: RequestId, target: DotnetTarget) => typedError<GcHeap, IdeError>(__TAURI_INVOKE("dotnet_gcdump", { request, target })),
+	/**
 	 *  "Clear caches": drops syntax trees and EditorConfig files of the window's
 	 *  project, shrinks the in-memory index and compacts its on-disk cache.
 	 *  Ends a process OpenIDEA started (a row of the memory breakdown) and its
@@ -982,6 +1062,11 @@ export const commands = {
 	 *  off the main thread.
 	 */
 	fsDelete: (path: string, permanently: boolean | null) => typedError<null, IdeError>(__TAURI_INVOKE("fs_delete", { path, permanently })),
+	/**
+	 *  Deletes in selection order. Each attempted path returns null on success or its own error.
+	 *  Cancellation leaves the unattempted suffix out of the reply.
+	 */
+	fsDeleteMany: (paths: string[], permanently: boolean, request: RequestId) => typedError<(IdeError | null)[], IdeError>(__TAURI_INVOKE("fs_delete_many", { paths, permanently, request })),
 	/**
 	 *  Moves an item to the Trash (`permanently`: deletes it) and returns the snapshot for Project
 	 *  View Undo.
@@ -1109,14 +1194,19 @@ export const commands = {
 	 *  Sends request `index` of `text` (the editor buffer of `path`) and records
 	 *  the exchange in the response history. Cancel with `cancel_request(request)`.
 	 */
-	httpExecute: (request: RequestId, path: IpcPath | null, text: string, index: number, env: string | null) => typedError<HttpExchange, IdeError>(__TAURI_INVOKE("http_execute", { request, path, text, index, env })),
+	httpExecute: (request: RequestId, path: IpcPath | null, text: string, index: number, env: string | null, envPath: IpcPath | null, overrides: ([string, string])[]) => typedError<HttpExchange, IdeError>(__TAURI_INVOKE("http_execute", { request, path, text, index, env, envPath, overrides })),
 	/**  A pasted `curl …` command as `.http` request text; `None` when it isn't one. */
 	httpFromCurl: (command: string) => __TAURI_INVOKE<string | null>("http_from_curl", { command }),
 	httpHistory: () => typedError<HttpHistoryEntry[], IdeError>(__TAURI_INVOKE("http_history")),
 	httpHistoryClear: () => typedError<null, IdeError>(__TAURI_INVOKE("http_history_clear")),
 	httpHistoryGet: (id: string) => typedError<HttpExchange, IdeError>(__TAURI_INVOKE("http_history_get", { id })),
 	/**  The requests of an `.http` file (gutter run icons, Run All). */
-	httpRequests: (text: string) => __TAURI_INVOKE<HttpRequestBlock[]>("http_requests", { text }),
+	httpRequests: (text: string) => typedError<HttpRequestBlock[], IdeError>(__TAURI_INVOKE("http_requests", { text })),
+	/**
+	 *  Expands the `run` directive at `index` into the requests it sends. Does not send them.
+	 *  File reads happen on the blocking pool.
+	 */
+	httpRunSteps: (request: RequestId, path: IpcPath | null, text: string, index: number) => typedError<RunStep[], IdeError>(__TAURI_INVOKE("http_run_steps", { request, path, text, index })),
 	/**
 	 *  Where `{{name}}` is defined in the environment files that apply to request file `path`
 	 *  (Navigate › Declaration on a variable), private file first. With `env`, only the key a request
@@ -1126,6 +1216,10 @@ export const commands = {
 	indexFileExtensions: () => typedError<ExtensionCount[], IdeError>(__TAURI_INVOKE("index_file_extensions")),
 	indexSetPaused: (id: TaskId, paused: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("index_set_paused", { id, paused })),
 	indexStatus: () => typedError<IndexStatus, IdeError>(__TAURI_INVOKE("index_status")),
+	inputMethodLayouts: () => typedError<InputMethodLayout[], IdeError>(__TAURI_INVOKE("input_method_layouts")),
+	inputMethodSet: (language: string, englishLayout: string, chineseLayout: string) => typedError<InputMethodState, IdeError>(__TAURI_INVOKE("input_method_set", { language, englishLayout, chineseLayout })),
+	inputMethodState: () => typedError<InputMethodState, IdeError>(__TAURI_INVOKE("input_method_state")),
+	inputMethodToggle: (englishLayout: string, chineseLayout: string) => typedError<InputMethodState, IdeError>(__TAURI_INVOKE("input_method_toggle", { englishLayout, chineseLayout })),
 	/**
 	 *  Inspect Code: diagnostics of every file in `scope` that a language server
 	 *  serves. Files stream through `on_event` as they finish; ends with `Done`.
@@ -1137,7 +1231,7 @@ export const commands = {
 	iosSimulatorBoot: (udid: string) => typedError<null, IdeError>(__TAURI_INVOKE("ios_simulator_boot", { udid })),
 	/**  Follows simulator `udid`'s unified log until the request is cancelled or it shuts down. */
 	iosSimulatorLog: (request: RequestId, udid: string, onLines: Channel<LogcatLine[]>) => typedError<null, IdeError>(__TAURI_INVOKE("ios_simulator_log", { request, udid, onLines })),
-	/**  Opens Simulator.app. */
+	/**  Opens Simulator.app (Device Hub in Xcode 27) of the project's Xcode. */
 	iosSimulatorOpenApp: () => typedError<null, IdeError>(__TAURI_INVOKE("ios_simulator_open_app")),
 	iosSimulatorShutdown: (udid: string) => typedError<null, IdeError>(__TAURI_INVOKE("ios_simulator_shutdown", { udid })),
 	/**
@@ -1146,8 +1240,29 @@ export const commands = {
 	 *  the chooser opens: `simctl` has no change feed, and one listing takes a fraction of a second.
 	 */
 	iosSimulators: () => typedError<IosSimulator[] | null, IdeError>(__TAURI_INVOKE("ios_simulators")),
+	/**  Lists a directory on a paired P2P host before opening a project window. */
+	irohBootstrapList: (hostId: string, path: string) => typedError<RemoteEntry[], IdeError>(__TAURI_INVOKE("iroh_bootstrap_list", { hostId, path })),
+	/**  Forgets a paired remote P2P host and drops its pooled QUIC connection. */
+	irohForgetHost: (hostId: string) => typedError<boolean, IdeError>(__TAURI_INVOKE("iroh_forget_host", { hostId })),
+	/**  Lists all remote `openidea-server` hosts paired with this desktop over iroh P2P. */
+	irohHosts: () => __TAURI_INVOKE<IrohHostInfo[]>("iroh_hosts"),
+	/**  Associates (or clears) a local SSH configuration ID on a paired P2P host for 1-click SSH ↔ P2P switching. */
+	irohLinkSsh: (hostId: string, sshConfig: string | null) => typedError<IrohHostInfo, IdeError>(__TAURI_INVOKE("iroh_link_ssh", { hostId, sshConfig })),
+	/**  Returns live transport details (direct P2P vs relay + RTT) if this window is on an `iroh://` remote. */
+	irohLinkStatus: () => __TAURI_INVOKE<IrohLinkInfo | null>("iroh_link_status"),
+	/**  Pairs the remote host of the currently active SSH window for iroh P2P in one click (no manual ticket copy). */
+	irohPairCurrentSsh: () => typedError<IrohHostInfo, IdeError>(__TAURI_INVOKE("iroh_pair_current_ssh")),
+	/**  Pairs this desktop with a remote `openidea-server` host using a one-time `openidea-pair:…` ticket. */
+	irohPairHost: (ticket: string) => typedError<IrohHostInfo, IdeError>(__TAURI_INVOKE("iroh_pair_host", { ticket })),
+	/**  Probes whether `host_id` can reach direct UDP P2P or falls back to a relay before switching from SSH. */
+	irohProbeHost: (hostId: string) => typedError<IrohLinkInfo, IdeError>(__TAURI_INVOKE("iroh_probe_host", { hostId })),
 	/**  Incremental build of the jdtls workspace serving `module` (e.g. before HotSwap). */
 	javaBuildWorkspace: (module: string, request: RequestId | null) => typedError<JavaBuildStatus, IdeError>(__TAURI_INVOKE("java_build_workspace", { module, request })),
+	/**
+	 *  The compiled class `binary_name` (`pkg.Outer$Inner`) of `source`, looked up in the output
+	 *  directories of `module` (its test output too when `test`). Never builds.
+	 */
+	javaClassFile: (module: string, test: boolean, source: string, binaryName: string, request: RequestId) => typedError<JavaClassFile, IdeError>(__TAURI_INVOKE("java_class_file", { module, test, source, binaryName, request })),
 	/**
 	 *  The debug adapter for the JVMs of `module`: `java-debug` inside jdtls, or `java-analyzer`
 	 *  (`java-analyzer dap`) when jdtls doesn't serve the module and java-analyzer does.
@@ -1171,6 +1286,11 @@ export const commands = {
 	 */
 	javaLibraryConstants: (className: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("java_library_constants", { className })),
 	/**
+	 *  The name jdtls imported `module`'s Java project under, from java-debug's main-class resolution
+	 *  (`main_class` picks among several); `None` when it found no main class to tell.
+	 */
+	javaProjectName: (module: string, mainClass: string | null) => typedError<string | null, IdeError>(__TAURI_INVOKE("java_project_name", { module, mainClass })),
+	/**
 	 *  Cancellable with `cancel_request(request)`.
 	 *  Builds according to `policy`, then resolves the runtime (or test)
 	 *  classpath and the JDK of the module at `module` (absolute, or relative to the project root).
@@ -1180,7 +1300,7 @@ export const commands = {
 	 *  A Maven module is built by the IDE's Java build, except for a `debug` launch the language
 	 *  server serves: java-debug's HotSwap reloads the classes the language server compiles.
 	 */
-	javaResolveLaunch: (module: string, test: boolean, debug: boolean, policy: BuildPolicy, request: RequestId, onEvent: Channel<BuildEvent>) => typedError<JavaLaunchInfo, IdeError>(__TAURI_INVOKE("java_resolve_launch", { module, test, debug, policy, request, onEvent })),
+	javaResolveLaunch: (module: string, test: boolean, debug: boolean, policy: BuildPolicy, request: RequestId, includeProvided: boolean, onEvent: Channel<BuildEvent>) => typedError<JavaLaunchInfo, IdeError>(__TAURI_INVOKE("java_resolve_launch", { module, test, debug, policy, request, includeProvided, onEvent })),
 	/**
 	 *  Downloads the latest `vendor` JDK of Java `version` into `location` (default:
 	 *  [`jdk_download_location`]), streaming progress through `on_event`; cancellable
@@ -1280,6 +1400,8 @@ export const commands = {
 	/**  Checks Pull Members Up / Push Members Down and computes the edit without applying it. */
 	lspHierarchyRefactor: (request: RequestId, doc: DocId, pos: Pos, kind: HierarchyRefactoring, target: string | null, choices: HierarchyChoice[]) => typedError<HierarchyRefactored, IdeError>(__TAURI_INVOKE("lsp_hierarchy_refactor", { request, doc, pos, kind, target, choices })),
 	lspHover: (request: RequestId, doc: DocId, pos: Pos) => typedError<Hover | null, IdeError>(__TAURI_INVOKE("lsp_hover", { request, doc, pos })),
+	/**  Requests bounded background contributions for a mounted mouse tooltip. */
+	lspHoverAppend: (request: RequestId, doc: DocId, revision: number, markup: Markup) => typedError<string[], IdeError>(__TAURI_INVOKE("lsp_hover_append", { request, doc, revision, markup })),
 	/**
 	 *  Refines the implementations `targets` of the method at `pos` to their declarations (Java
 	 *  dependencies' class files point at the start of the class). Cancel with
@@ -1309,6 +1431,11 @@ export const commands = {
 	 *  language server runs: the question waits in that process, a remote project's server included.
 	 */
 	lspMessageRequestAnswer: (id: number, choice: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_message_request_answer", { id, choice })),
+	/**
+	 *  Mouse quick documentation and, when relevant, the original unmerged
+	 *  markup and its document revision for a later hover append request.
+	 */
+	lspMouseHover: (request: RequestId, doc: DocId, pos: Pos) => typedError<[Hover | null, [number, Markup] | null], IdeError>(__TAURI_INVOKE("lsp_mouse_hover", { request, doc, pos })),
 	/**  Checks the chosen move of `kind` and computes its edit (java-analyzer's `move`). */
 	lspMoveEdit: (request: RequestId, doc: DocId, pos: Pos, kind: MoveKind, destination: MoveChoice) => typedError<ServerRefactored, IdeError>(__TAURI_INVOKE("lsp_move_edit", { request, doc, pos, kind, destination })),
 	/**  What can move at `pos` and where it can go (java-analyzer's `moveInfo`). */
@@ -1340,6 +1467,7 @@ export const commands = {
 	lspResolveCodeAction: (doc: DocId, action: CodeAction) => typedError<CodeAction, IdeError>(__TAURI_INVOKE("lsp_resolve_code_action", { doc, action })),
 	lspResolveCommand: (request: RequestId, doc: DocId, server: ServerId, command: Command, answers: FormAnswer[]) => typedError<CommandForm | null, IdeError>(__TAURI_INVOKE("lsp_resolve_command", { request, doc, server, command, answers })),
 	lspResolveCompletion: (doc: DocId, item: CompletionItem) => typedError<CompletionItem, IdeError>(__TAURI_INVOKE("lsp_resolve_completion", { doc, item })),
+	lspResolveEnum: (request: RequestId, doc: DocId, server: ServerId, query: EnumQuery) => typedError<FormEnumEntry[], IdeError>(__TAURI_INVOKE("lsp_resolve_enum", { request, doc, server, query })),
 	lspRestart: (server: ServerId) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_restart", { server })),
 	/**  Restarts the language servers named `name` in every open project (after a tool update). */
 	lspRestartNamed: (name: string) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_restart_named", { name })),
@@ -1577,6 +1705,34 @@ export const commands = {
 	notebookUndo: (id: string) => typedError<NotebookSnapshot, IdeError>(__TAURI_INVOKE("notebook_undo", { id })),
 	notebookVariables: (id: string) => typedError<NotebookVariable[] | null, IdeError>(__TAURI_INVOKE("notebook_variables", { id })),
 	openProject: (path: string) => typedError<ProjectInfo, IdeError>(__TAURI_INVOKE("open_project", { path })),
+	/**  The default changelist and the numbered pending ones, with their files. */
+	p4Changelists: (root: string | null) => typedError<PendingChangelist[], IdeError>(__TAURI_INVOKE("p4_changelists", { root })),
+	/**  Opens files for edit (new files for add) in `change`. */
+	p4Edit: (paths: string[], change: number | null) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_edit", { paths, change })),
+	/**  Integrates, merges or copies between two paths (or, on a stream client, from the parent stream). */
+	p4Integrate: (root: string | null, integration: P4Integration) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_integrate", { root, integration })),
+	p4Login: (root: string | null, password: string) => typedError<LoginStatus, IdeError>(__TAURI_INVOKE("p4_login", { root, password })),
+	/**
+	 *  Finds files changed outside Perforce below `paths` (empty = the workspace) and, unless
+	 *  `preview`, opens them.
+	 */
+	p4Reconcile: (root: string | null, paths: string[], change: number | null, preview: boolean) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_reconcile", { root, paths, change, preview })),
+	/**  Resolves `paths` (empty = everything unresolved) the way `mode` says. */
+	p4Resolve: (root: string | null, paths: string[], mode: ResolveMode) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_resolve", { root, paths, mode })),
+	/**  Reverts opened files of the workspace that did not change, in one changelist or (`None`) all of them. */
+	p4RevertUnchanged: (root: string | null, change: number | null) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_revert_unchanged", { root, change })),
+	/**  Deletes shelved files of a changelist (`depot_files` empty = its whole shelf). */
+	p4ShelfDelete: (root: string | null, change: number, depotFiles: string[]) => typedError<null, IdeError>(__TAURI_INVOKE("p4_shelf_delete", { root, change, depotFiles })),
+	/**  Shelves files of a numbered changelist (`paths` empty = all of them). */
+	p4Shelve: (root: string | null, change: number, paths: string[]) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_shelve", { root, change, paths })),
+	/**  Syncs `paths` (empty = the workspace) to `rev` (`None` = head). With `preview`, reports only. */
+	p4Sync: (root: string | null, paths: string[], rev: string | null, force: boolean, preview: boolean) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_sync", { root, paths, rev, force, preview })),
+	/**  Files waiting for a resolve. */
+	p4Unresolved: (root: string | null) => typedError<UnresolvedFile[], IdeError>(__TAURI_INVOKE("p4_unresolved", { root })),
+	/**  Restores shelved files of `source` into `target` (`None` = the changelist they were shelved from). */
+	p4Unshelve: (root: string | null, source: number, target: number | null, depotFiles: string[], force: boolean) => typedError<OperationResult, IdeError>(__TAURI_INVOKE("p4_unshelve", { root, source, target, depotFiles, force })),
+	/**  The Perforce workspaces of the project. */
+	p4Workspaces: () => typedError<P4WorkspaceInfo[], IdeError>(__TAURI_INVOKE("p4_workspaces")),
 	/**  Files and folders that continue `prefix`, a path being typed in `from`. */
 	pathCompletions: (from: IpcPath, prefix: string) => typedError<PathCompletion[], IdeError>(__TAURI_INVOKE("path_completions", { from, prefix })),
 	/**  Laravel and Symfony route sources for the request-path index of Search Everywhere. */
@@ -1619,6 +1775,8 @@ export const commands = {
 	pluginCatalog: () => typedError<CatalogPlugin[], IdeError>(__TAURI_INVOKE("plugin_catalog")),
 	/**  Re-approves a plugin's executable, globally or for this window's project. */
 	pluginChooseProgram: (pluginId: string, capability: string, scope: SettingsScope, path: string | null) => typedError<PluginInfo, IdeError>(__TAURI_INVOKE("plugin_choose_program", { pluginId, capability, scope, path })),
+	/**  Release an editor's review session, including any pending reply. */
+	pluginCloseDiffReview: (session: string) => typedError<null, IdeError>(__TAURI_INVOKE("plugin_close_diff_review", { session })),
 	pluginColorPresentations: (doc: DocId, plugin: string, color: ColorInfo) => typedError<string[], IdeError>(__TAURI_INVOKE("plugin_color_presentations", { doc, plugin, color })),
 	/**
 	 *  Runs plugins' before-commit checks on what `selection` commits, until
@@ -1643,6 +1801,8 @@ export const commands = {
 	pluginDeviceProviders: () => typedError<DeviceProvider[], IdeError>(__TAURI_INVOKE("plugin_device_providers")),
 	/**  The devices a provider lists now, its command running in this window's project. */
 	pluginDevices: (pluginId: string, providerId: string) => typedError<Device[], IdeError>(__TAURI_INVOKE("plugin_devices", { pluginId, providerId })),
+	/**  Sends one action to the owner of a review and returns its replacement snapshot. */
+	pluginDiffReviewAction: (session: string, action: DiffReviewAction) => typedError<DiffReview, IdeError>(__TAURI_INVOKE("plugin_diff_review_action", { session, action })),
 	pluginEndpoints: (pluginId: string) => typedError<PluginEndpoint[], IdeError>(__TAURI_INVOKE("plugin_endpoints", { pluginId })),
 	/**  Kinds of workbench events plugins want (re-fetch on `subscriptionsChanged`). */
 	pluginEventKinds: () => __TAURI_INVOKE<EventKind[]>("plugin_event_kinds"),
@@ -1717,6 +1877,7 @@ export const commands = {
 	pluginReleasePackagePreview: (path: string) => typedError<null, IdeError>(__TAURI_INVOKE("plugin_release_package_preview", { path })),
 	/**  Re-reads a plugin from disk (after rebuilding a dev plugin). */
 	pluginReload: (id: string) => typedError<PluginInfo, IdeError>(__TAURI_INVOKE("plugin_reload", { id })),
+	pluginReview: (pluginId: string, view: string, mount: string, request: ReviewRequest) => typedError<ReviewReply, IdeError>(__TAURI_INVOKE("plugin_review", { pluginId, view, mount, request })),
 	/**  Revokes one host remembered through net:ask. */
 	pluginRevokeNetHost: (id: string, host: string) => typedError<PluginInfo, IdeError>(__TAURI_INVOKE("plugin_revoke_net_host", { id, host })),
 	/**  Goes back to the version the last update of `id` replaced. */
@@ -1763,6 +1924,11 @@ export const commands = {
 	pluginSetEnabled: (id: string, enabled: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("plugin_set_enabled", { id, enabled })),
 	/**  Sets the marketplace index URL (an `https://…/index.json` or a local path; `None` for the default). */
 	pluginSetMarketUrl: (url: string | null) => __TAURI_INVOKE<void>("plugin_set_market_url", { url }),
+	/**
+	 *  Sets or clears a per-project enablement override for `id` in this window's project.
+	 *  When `only_this_project` is true, disables `id` globally and enables it exclusively for this project.
+	 */
+	pluginSetProjectEnabled: (id: string, enabled: boolean | null, onlyThisProject: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("plugin_set_project_enabled", { id, enabled, onlyThisProject })),
 	/**
 	 *  Stores a plugin secret (`None` or empty deletes it). The value never goes back to the UI or the plugin.
 	 *  The keychain call takes up to hundreds of milliseconds, so it runs on the blocking pool.
@@ -1934,7 +2100,7 @@ export const commands = {
 	 *  dev container, whose project folder is the container's own) in this window (installs /
 	 *  starts the server as needed).
 	 */
-	remoteConnect: (target: RemoteTarget, path: string, replace: boolean, onProgress: Channel<RemoteProgress>) => typedError<RemoteProject, IdeError>(__TAURI_INVOKE("remote_connect", { target, path, replace, onProgress })),
+	remoteConnect: (target: RemoteTarget, path: string, replace: boolean, switching: boolean, onProgress: Channel<RemoteProgress>) => typedError<RemoteProject, IdeError>(__TAURI_INVOKE("remote_connect", { target, path, replace, switching, onProgress })),
 	/**  The remote session of this window (a settings window: its parent's), if any. */
 	remoteCurrent: () => __TAURI_INVOKE<RemoteSession | null>("remote_current"),
 	remoteDelete: (connection: FsConnection, path: string) => typedError<null, IdeError>(__TAURI_INVOKE("remote_delete", { connection, path })),
@@ -2007,6 +2173,19 @@ export const commands = {
 	remoteTrustSet: (trusted: boolean, folder: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("remote_trust_set", { trusted, folder })),
 	/**  This machine's trust decision for the window's remote project (see [`Connection::authorize`]). */
 	remoteTrustStatus: () => typedError<TrustStatus, IdeError>(__TAURI_INVOKE("remote_trust_status")),
+	/**
+	 *  Updates `openidea-server` on the active P2P (`iroh://`) remote host, restarts the daemon, and
+	 *  waits until the upgraded server is ready to accept a P2P reconnect.
+	 * 
+	 *  Order of strategies:
+	 *  1. Release builds without a local/dogfood override ask the host to download and verify the
+	 *     signed release binary directly (`host_upgrade_release`), falling back to QUIC upload if the
+	 *     host cannot reach GitHub/CNB.
+	 *  2. Dogfood/local builds stream the desktop's staged binary over a dedicated QUIC bi-stream
+	 *     (`host_upgrade_begin`/`chunk`/`apply`).
+	 *  3. Older servers that predate P2P self-upgrade fall back to the host's linked SSH config.
+	 */
+	remoteUpgradeServer: (onProgress: Channel<RemoteProgress>) => typedError<RemoteUpgradeResult, IdeError>(__TAURI_INVOKE("remote_upgrade_server", { onProgress })),
 	remoteUploadInto: (connection: FsConnection, paths: IpcPath[], target: string, replace: boolean, request: RequestId) => typedError<TransferReport, IdeError>(__TAURI_INVOKE("remote_upload_into", { connection, paths, target, replace, request })),
 	removeRecent: (path: string) => typedError<null, IdeError>(__TAURI_INVOKE("remove_recent", { path })),
 	removeRecentProject: (path: string) => typedError<null, IdeError>(__TAURI_INVOKE("remove_recent_project", { path })),
@@ -2116,6 +2295,7 @@ export const commands = {
 	runWithoutDerived: (configs: RunConfig[]) => typedError<RunConfig[], IdeError>(__TAURI_INVOKE("run_without_derived", { configs })),
 	/**  The tests of an `xcodebuild test` result bundle, as `xcresulttool` reports them (JSON). */
 	runXcodeTestResults: (bundle: string) => typedError<string, IdeError>(__TAURI_INVOKE("run_xcode_test_results", { bundle })),
+	sbtLinkProjects: (paths: string[]) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("sbt_link_projects", { paths })),
 	/**
 	 *  Runs the sbt report task of every sbt build of the window's project (the sbt tool
 	 *  window's Reload), reporting progress on `on_progress`; cancellable with
@@ -2123,6 +2303,7 @@ export const commands = {
 	 *  overlay the statically detected folders, and Project Structure marks still win.
 	 */
 	sbtSync: (request: RequestId, onProgress: Channel<SyncProgress>) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("sbt_sync", { request, onProgress })),
+	sbtUnlinkProjects: (paths: string[]) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("sbt_unlink_projects", { paths })),
 	/**  The project generators File › New Project offers, in list order. */
 	scaffoldCatalog: () => __TAURI_INVOKE<GeneratorInfo[]>("scaffold_catalog"),
 	/**
@@ -2174,6 +2355,8 @@ export const commands = {
 	 *  the Welcome screen, as the SDK list.
 	 */
 	sdkFlutterAt: (path: string) => typedError<FlutterVersion | null, IdeError>(__TAURI_INVOKE("sdk_flutter_at", { path })),
+	/**  Inspect a path chosen in the SDK dialog before applying settings. */
+	sdkInspect: (kind: SdkKind, path: string) => typedError<Sdk | null, IdeError>(__TAURI_INVOKE("sdk_inspect", { kind, path })),
 	/**
 	 *  The JDK whose home is `path`, as the SDK list shows it; `None` when it is no JDK home. SDKs
 	 *  are IDE-wide, so Add JDK from Disk works from the Welcome screen as well (#7361).
@@ -2253,7 +2436,10 @@ export const commands = {
 	 *  frontend's IDE-level `storage` (live / file templates, macros) to `path`.
 	 */
 	settingsExport: (path: string, storage: { [key in string]: string }) => typedError<null, IdeError>(__TAURI_INVOKE("settings_export", { path, storage })),
-	/**  Effective settings for the window's project, or global settings without one. */
+	/**
+	 *  Effective settings for the window's project, or global settings without one. What plugins
+	 *  contribute (`project-structure.set`) is left out: the Settings dialog writes from these.
+	 */
 	settingsGet: () => __TAURI_INVOKE<Settings>("settings_get"),
 	/**
 	 *  Defaults plus the global layer, without any project's values: what new
@@ -2293,6 +2479,8 @@ export const commands = {
 	 *  saved credentials, without writing anything.
 	 */
 	settingsSyncTestConnection: () => typedError<null, IdeError>(__TAURI_INVOKE("settings_sync_test_connection")),
+	/**  Claim the warnings for this window, once per settings file across all windows of this host. */
+	settingsTakeWarnings: () => typedError<SettingsWarning[], IdeError>(__TAURI_INVOKE("settings_take_warnings")),
 	/**  When a balloon is shown and OpenIDEA is unfocused, mirror it to the OS. */
 	showSystemNotification: (title: string, body: string) => typedError<null, IdeError>(__TAURI_INVOKE("show_system_notification", { title, body })),
 	/**
@@ -2530,10 +2718,22 @@ export const commands = {
 	/**  Settings › Toolchains: toolchains for the MinGW / MSYS2 and Visual Studio installs found (Windows). */
 	toolchainsDetect: () => typedError<Toolchain[], IdeError>(__TAURI_INVOKE("toolchains_detect")),
 	/**
+	 *  Downloads the newer version of the tool `name`, without installing it: it is installed the
+	 *  next time the IDE starts ([`tools_install_downloaded_updates`]), or by the next install.
+	 *  `None` when up to date or installed without a release archive. Cancel with `cancel_request(request)`.
+	 */
+	toolsDownloadUpdate: (name: string, request: RequestId, onEvent: Channel<InstallEvent>) => typedError<ToolUpdate | null, IdeError>(__TAURI_INVOKE("tools_download_update", { name, request, onEvent })),
+	/**
 	 *  Installs (or reinstalls) a tool into `<app-data>/tools`, streaming output through
 	 *  `on_event`. Cancel with `cancel_request(request)`.
 	 */
 	toolsInstall: (name: string, request: RequestId, onEvent: Channel<InstallEvent>) => typedError<ToolInfo, IdeError>(__TAURI_INVOKE("tools_install", { name, request, onEvent })),
+	/**
+	 *  Installs the updates downloaded ahead, once per start of the IDE (the first window to ask;
+	 *  later calls install nothing). Returns the updates installed; one that fails is reported
+	 *  through `on_event` and left out. Cancel with `cancel_request(request)`.
+	 */
+	toolsInstallDownloadedUpdates: (request: RequestId, onEvent: Channel<InstallEvent>) => typedError<ToolUpdate[], IdeError>(__TAURI_INVOKE("tools_install_downloaded_updates", { request, onEvent })),
 	/**  Status of every known language server / debug adapter and the languages using it. */
 	toolsList: () => typedError<ToolInfo[], IdeError>(__TAURI_INVOKE("tools_list")),
 	/**  Removes a tool the IDE installed. */
@@ -2553,6 +2753,21 @@ export const commands = {
 	unityEditorCommand: (command: UnityCommand) => typedError<null, IdeError>(__TAURI_INVOKE("unity_editor_command", { command })),
 	/**  Follows the Unity Editor while the project is open and trusted. Changes arrive as `IdeEvent::UnityEditor`. */
 	unityEditorState: () => typedError<UnityEditorState, IdeError>(__TAURI_INVOKE("unity_editor_state")),
+	/**
+	 *  Follows the running Unity Editor's `com.unity.pipeline` service while the project is open and
+	 *  trusted. Changes arrive as `IdeEvent::UnityPipeline`.
+	 */
+	unityPipelineState: () => typedError<UnityPipelineState, IdeError>(__TAURI_INVOKE("unity_pipeline_state")),
+	/**
+	 *  The read-only Unity project model: editor version, installed packages, assembly definitions
+	 *  and `.asmref` files with resolved GUID references, and diagnostics about the assembly graph.
+	 */
+	unityProjectModel: (request: RequestId) => typedError<UnityProjectModel, IdeError>(__TAURI_INVOKE("unity_project_model", { request })),
+	/**
+	 *  Triggers a script recompile through `com.unity.pipeline`, waits through any domain reload,
+	 *  publishes compiler errors to Problems and returns the outcome.
+	 */
+	unityRecompileScripts: (request: RequestId) => typedError<UnityRecompileResult, IdeError>(__TAURI_INVOKE("unity_recompile_scripts", { request })),
 	vcsAcceptConflictSide: (paths: string[], side: ConflictSide) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_accept_conflict_side", { paths, side })),
 	vcsAddToIgnore: (paths: string[], destination: IgnoreDestination) => typedError<IpcPath[], IdeError>(__TAURI_INVOKE("vcs_add_to_ignore", { paths, destination })),
 	vcsAddWorktree: (repo: string | null, path: string, commitish: string, newBranch: string | null, copyConfig: boolean | null, setup: WorktreeSetup | null) => typedError<WorktreeCreation, IdeError>(__TAURI_INVOKE("vcs_add_worktree", { repo, path, commitish, newBranch, copyConfig, setup })),
@@ -2561,6 +2776,8 @@ export const commands = {
 	vcsApplyProjectPatch: (base: string, patch: string, paths: string[] | null) => typedError<ProjectPatchOutcome, IdeError>(__TAURI_INVOKE("vcs_apply_project_patch", { base, patch, paths })),
 	/**  Creates a changelist of the working copy at `repo`; returns its id. */
 	vcsBackendChangelistCreate: (repo: string | null, name: string, comment: string) => typedError<string, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_create", { repo, name, comment })),
+	vcsBackendChangelistDelete: (repo: string | null, id: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_delete", { repo, id })),
+	vcsBackendChangelistEdit: (repo: string | null, id: string, name: string, comment: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_edit", { repo, id, name, comment })),
 	/**  Moves `paths` to changelist `id` of the working copy each belongs to. */
 	vcsBackendChangelistMove: (paths: string[], id: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_backend_changelist_move", { paths, id })),
 	/**
@@ -2770,6 +2987,16 @@ export const commands = {
 	/**  Rebase dialog: rebases a branch onto an upstream, or replays it from the root. */
 	vcsRebaseWith: (repo: string | null, upstream: string | null, options: RebaseOptions) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_rebase_with", { repo, upstream, options })),
 	vcsRebaseWithEditor: (repo: string | null, operation: RebaseEditorOperation, request: RequestId, onOutput: Channel<string>, onEdit: Channel<RebaseEditorPrompt>, expectedRebase: RebaseState | null) => typedError<HistoryTip | null, IdeError>(__TAURI_INVOKE("vcs_rebase_with_editor", { repo, operation, request, onOutput, onEdit, expectedRebase })),
+	/**
+	 *  Reads the open revision documents of a revision that moves again (a diff's Refresh), as a
+	 *  repository change does, and returns once that read is done.
+	 */
+	vcsRefreshRevisionDocuments: () => typedError<null, IdeError>(__TAURI_INVOKE("vcs_refresh_revision_documents")),
+	/**
+	 *  Retry for unavailable repositories: drops the linked worktrees Git removed while the project
+	 *  knew them; a repository that is only unreachable stays and comes back by itself.
+	 */
+	vcsRefreshRoots: () => typedError<null, IdeError>(__TAURI_INVOKE("vcs_refresh_roots")),
 	vcsRemote: (repo: string | null, request: RequestId, op: RemoteOp, onOutput: Channel<string>, shelfBatch: string | null) => typedError<RemoteOpReport | null, IdeError>(__TAURI_INVOKE("vcs_remote", { repo, request, op, onOutput, shelfBatch })),
 	vcsRemotes: (repo: string | null) => typedError<Remote[], IdeError>(__TAURI_INVOKE("vcs_remotes", { repo })),
 	vcsRemoveWorktree: (repo: string | null, path: string, force: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_remove_worktree", { repo, path, force })),
@@ -2871,6 +3098,17 @@ export const commands = {
 	webGoto: (doc: DocId, pos: Pos) => typedError<WebGoto | null, IdeError>(__TAURI_INVOKE("web_goto", { doc, pos })),
 	/**  Opens `url` in `browser` (an id from `web_browsers`), or the default browser. */
 	webOpen: (url: string, browser: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("web_open", { url, browser })),
+	/**  Opens the running web IDE server in a browser, signed in with this run's access token. */
+	webServerOpen: (browser: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("web_server_open", { browser })),
+	/**
+	 *  Starts the web IDE server (Settings › Tools › Web Server) with a profile of its own in
+	 *  this app's data directory.
+	 */
+	webServerStart: () => typedError<WebServerStatus, IdeError>(__TAURI_INVOKE("web_server_start")),
+	/**  Whether the web IDE server the app started runs, and where. */
+	webServerStatus: () => typedError<WebServerStatus, IdeError>(__TAURI_INVOKE("web_server_status")),
+	/**  Stops the web IDE server. */
+	webServerStop: () => typedError<null, IdeError>(__TAURI_INVOKE("web_server_stop")),
 	/**  Whether `url` (a server on this machine) answers with an HTML document, i.e. has a page to open. */
 	webServesPage: (url: string) => typedError<boolean, IdeError>(__TAURI_INVOKE("web_serves_page", { url })),
 	/**  Paths in an HTML document or stylesheet that name no existing file. */
@@ -3037,8 +3275,11 @@ export const commands = {
 	windowToggleZoom: () => typedError<boolean, IdeError>(__TAURI_INVOKE("window_toggle_zoom")),
 	/**  Attaches the trusted folder `path` to the window's project as a workspace member. */
 	workspaceAttach: (path: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("workspace_attach", { path })),
-	/**  New Workspace…: writes a workspace of `projects` named `name` at `path` and returns its root. */
-	workspaceCreate: (path: string, name: string, projects: string[]) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("workspace_create", { path, name, projects })),
+	/**
+	 *  New Workspace…: writes a workspace of `projects` named `name` at `path`. One that is already
+	 *  there is reported; with `replace` it gets the new name and projects unless a window has it.
+	 */
+	workspaceCreate: (path: string, name: string, projects: string[], replace: boolean | null) => typedError<WorkspaceCreated, IdeError>(__TAURI_INVOKE("workspace_create", { path, name, projects, replace })),
 	/**
 	 *  The projects in `folders` (Build tool files, solutions, Cargo / Go / Node manifests…), for the
 	 *  workspace dialog's Add Projects. On the host the window's commands run on, so a remote window
@@ -3148,6 +3389,15 @@ export type ActiveTask = {
 export type ActiveTheme = {
 	pluginId: string,
 	theme: ThemeDef,
+};
+
+/**  A file a command acted on (`sync`, `reconcile`, `integrate`, `edit`…). */
+export type AffectedFile = {
+	path: IpcPath | null,
+	depotFile: string,
+	/**  `added`, `updated`, `deleted`, `refreshed` for a sync; the open action otherwise. */
+	action: string,
+	rev: number | null,
 };
 
 /**  What accepting a worktree task's changes copied into the local checkout. */
@@ -3303,6 +3553,8 @@ export type AgentCapabilities = {
 	backgroundTasks?: boolean,
 	/**  The connected agent can report a breakdown of its context window. */
 	contextUsage?: boolean,
+	/**  The live session can report account usage without sending a prompt. */
+	usageLimits?: boolean,
 };
 
 /**
@@ -3461,6 +3713,14 @@ export type AgentCost = {
 	currency: string,
 };
 
+export type AgentDiffPreview = {
+	/**  Unified hunks from this call, independent of subsequent edits. */
+	patch: string,
+	/**  Fragment comparisons have no reliable file coordinates. */
+	numbered: boolean,
+	truncated: boolean,
+};
+
 /**  One item of a task's conversation. */
 export type AgentEntry = { type: "user"; text: string; 
 /**  Names of the files and images sent with it. */
@@ -3476,7 +3736,11 @@ steered?: boolean;
 /**  Set when this turn was started automatically or via 1-click Resume to recover an interrupted turn. */
 recovery?: InterruptionReason | null; 
 /**  One-based automatic retry number for this continuation. */
-retryAttempt?: number | null } | { type: "agent"; text: string } | 
+retryAttempt?: number | null; 
+/**  Token counts reported for the turn this message started, when available. */
+turnTokens?: AgentTokens | null; 
+/**  Checkout changes without an edit event, relative to this prompt's checkpoint. */
+turnDiffs?: AgentToolDiff[] } | { type: "agent"; text: string } | 
 /**  A question that can be answered while the agent keeps working, or after the turn ends. */
 { type: "question"; id: string; title: string; questions: AgentQuestion[]; 
 /**  The submitted answers, or `Skipped`; `None` while unanswered. */
@@ -3494,7 +3758,11 @@ startedMs?: number | null; endedMs?: number | null;
 /**  The command an `execute` call runs, from its structured input; `None` when the agent gave none. */
 command?: string | null; 
 /**  The purpose the agent supplied for this command. */
-description?: string | null } | { type: "plan"; items: AgentPlanItem[] } | 
+description?: string | null; 
+/**  Structured provenance (MCP server/tool, skill, memory, plugin, confidence, permission wait). */
+attribution?: AgentToolAttribution | null } | { type: "plan"; items: AgentPlanItem[]; 
+/**  What the plan works toward, when the agent states it (Codex's plan explanation). */
+explanation?: string | null } | 
 /**  A subagent the agent started: its own session, whose entries are listed separately. */
 { type: "subagent"; 
 /**  The subagent's session id. */
@@ -3551,7 +3819,7 @@ export type AgentEvent = { type: "taskOrganization"; revision: number; organizat
  */
 { type: "toolOutput"; task: string; subagent: string | null; index: number; from: number; text: string } | 
 /**  An agent reported the usage limits of its account (shared by every task of `provider`). */
-{ type: "limits"; provider: string; limits: AgentLimit[] } | 
+{ type: "limits"; provider: string; task?: string | null; model?: string | null; limits: AgentLimit[]; plan?: string | null } | 
 /**  A model lookup started or completed, including unsuccessful lookups. */
 { type: "modelCatalog"; catalog: AgentModelCatalog } | 
 /**  The installed or configured agent providers changed. */
@@ -3645,6 +3913,11 @@ export type AgentLimit = {
 	usedPercent: number | null,
 	/**  When the window resets (ms since the epoch), if the agent said. */
 	resetsMs: number | null,
+};
+
+/**  Payload delivered to `agent-limits-changed` event subscribers (API 1.24). */
+export type AgentLimitsChangedEvent = {
+	provider: string,
 };
 
 /**  Output and completion of an interactive sign-in PTY started by the IDE. */
@@ -3767,6 +4040,9 @@ export type AgentMemoryKind =
 /**  Agent-authored cross-session memory note (`MEMORY.md`, Claude topic files, Codex summaries, Hermes `USER.md`). */
 "autoNote";
 
+/**  Kind of operation performed on a memory or instruction file. */
+export type AgentMemoryOp = "read" | "write" | "list" | "reset" | "loaded";
+
 /**  Which layer decided a provider's effective [`AutoMemoryMode`]. */
 export type AgentMemoryOrigin = "none" | "session" | "workspace" | "user" | 
 /**  Configured directly in the agent's own native config file (e.g. `~/.hermes/config.yaml`). */
@@ -3829,6 +4105,27 @@ export type AgentModelPricing = {
 	multiplier?: number | null,
 	/**  Token pricing keyed by context tier (`"default"`, `"long_context"`). */
 	tiers?: { [key in string]: AgentTokenPricing },
+};
+
+/**
+ *  Settings › Agents › Observability: local ledger indexing, dead-weight reporting thresholds,
+ *  and opt-in OpenTelemetry (OTLP/HTTP JSON) trace export.
+ *  Always read from user/global settings (`~/.config/openidea/settings.toml`); project-scoped
+ *  `.openidea/settings.toml` overrides are ignored so repositories cannot redirect trace export.
+ */
+export type AgentObservabilitySettings = {
+	/**  Persist compact local per-task summaries for cross-task workspace analytics. */
+	enabled?: boolean,
+	/**  Minimum attached sessions with 0 invocations before an asset appears in the Dead-Weight Report. */
+	deadWeightMinSessions?: number,
+	/**  Opt-in OTLP/HTTP JSON traces endpoint (e.g. `http://127.0.0.1:4318/v1/traces`); empty = local only. */
+	otlpEndpoint?: string,
+	/**
+	 *  Optional non-secret HTTP headers sent with OTLP trace export requests. Secret-bearing header
+	 *  names (`Authorization`, `Cookie`, `*token*`, `*secret*`, `*api-key*`, etc.) are stripped on
+	 *  load and refused if passed to `push_otlp_traces`.
+	 */
+	otlpHeaders?: { [key in string]: string },
 };
 
 export type AgentPermissionOption = {
@@ -3926,6 +4223,9 @@ export type AgentPluginConfigField = {
 /**  Data type of a plugin `userConfig` / `variables` / `settings` option. */
 export type AgentPluginConfigFieldKind = "string" | "number" | "boolean" | "secret";
 
+/**  Ecosystem that owns a plugin contributing tools, skills, or memory entries. */
+export type AgentPluginEcosystem = "agentBundle" | "ideWasm" | "ideCore";
+
 /**
  *  One agent plugin bundle's policy in Settings › Agents › Plugins
  *  (`[agents.plugins.entries."<harness>:<plugin>@<marketplace>"]`).
@@ -4000,6 +4300,13 @@ export type AgentPluginPreview = {
 	scanWarnings: SkillScanWarning[],
 	/**  Per-harness install eligibility and existing installs for this plugin and marketplace. */
 	targets: AgentPluginInstallTarget[],
+};
+
+/**  Reference attributing an MCP tool, skill, or memory file to its originating plugin. */
+export type AgentPluginRef = {
+	ecosystem: AgentPluginEcosystem,
+	id: string,
+	name: string,
 };
 
 /**  Agent plugin bundle settings (`[agents.plugins]`). */
@@ -4238,6 +4545,12 @@ export type AgentSettings = {
 	 *  User settings only.
 	 */
 	confirmTerminateOnClose?: boolean,
+	/**
+	 *  Minutes an idle resumable agent stays alive after its turn before being stopped (at most
+	 *  1440); 0 disables automatic idle release (the agent still stops on archive, window close,
+	 *  or quit). User settings only.
+	 */
+	idleReleaseMinutes?: number,
 	/**  Settings new tasks of an agent start with: agent id → option id → value. */
 	defaults?: { [key in string]: { [key in string]: string } },
 	/**
@@ -4266,6 +4579,8 @@ export type AgentSettings = {
 	automations?: AgentAutomationSettings,
 	/**  Where swarm members may run and with which agents (`[agents.swarm]`). */
 	swarm?: AgentSwarmSettings,
+	/**  Agent execution observability, dead-weight thresholds, and opt-in OTLP export (`[agents.observability]`). */
+	observability?: AgentObservabilitySettings,
 };
 
 /**  One discovered skill: a folder with a `SKILL.md`. */
@@ -4562,10 +4877,36 @@ export type AgentTokens = {
 	output: number,
 };
 
+/**
+ *  Structured provenance attached to an [`AgentEntry::Tool`] call so MCP, tool, skill, memory,
+ *  and plugin usage is preserved without reparsing human-readable display titles.
+ */
+export type AgentToolAttribution = {
+	rawName?: string,
+	category?: AgentToolCategory,
+	mcpServer?: string | null,
+	mcpTool?: string | null,
+	skillName?: string | null,
+	memoryEntryId?: string | null,
+	memoryOp?: AgentMemoryOp | null,
+	plugin?: AgentPluginRef | null,
+	confidence?: AttributionConfidence,
+	/**  Time spent blocked awaiting user approval for this call (ms). */
+	permissionWaitMs?: number | null,
+	/**  Output payload byte length (context footprint proxy). */
+	resultBytes?: number | null,
+};
+
+/**  High-level semantic category of an agent tool call for observability attribution. */
+export type AgentToolCategory = "builtin" | "mcp" | "skill" | "memory" | "subagent" | "other";
+
 export type AgentToolDiff = {
 	path: IpcPath,
 	added: number,
 	removed: number,
+	preview?: AgentDiffPreview | null,
+	/**  Display position for an observed workspace change, not attribution to a tool. */
+	afterToolId?: string | null,
 };
 
 export type AgentToolStatus = "pending" | "running" | "completed" | "failed";
@@ -4579,11 +4920,59 @@ export type AgentUsage = {
 	cost?: AgentCost | null,
 };
 
+export type AiCatalog = {
+	revision: string,
+	services: AiService[],
+	bindings: { [key in string]: AiSelection },
+};
+
+export type AiModel = {
+	id: string,
+	protocol: AiProtocol,
+	enabled: boolean,
+};
+
+export type AiProtocol = "responses" | "chatCompletions" | "anthropic" | "anthropicBearer" | "gemini";
+
+export type AiSelection = {
+	serviceId: string,
+	model: string,
+	protocol: AiProtocol,
+	/**  Optional consumer-specific model slots on this service and protocol. */
+	overrides: { [key in string]: string },
+};
+
+export type AiService = {
+	id: string,
+	name: string,
+	preset: string,
+	baseUrl: string,
+	/**  Protocol used for discovery and newly added models. */
+	protocol: AiProtocol,
+	models: AiModel[],
+	openaiPath: string,
+	anthropicPath: string,
+	geminiPath: string,
+	timeoutSeconds: number,
+	/**  Null preserves the stored key, an empty string clears it. */
+	apiKey: string | null,
+	hasKey: boolean,
+};
+
 export type AmendTarget = {
 	commit: string,
 	head: HistoryTip,
 	/**  Remote-tracking branch names protected from history rewrites. */
 	protectedBranches?: string[],
+};
+
+/**  What the debug session is attached to. */
+export type AndroidDebugTarget = {
+	pid: number,
+	/**  Local port forwarded to the app's JDWP (`127.0.0.1:<port>`). */
+	port: number,
+	/**  Whether the IDE started the app (Stop then force-stops it). */
+	launched: boolean,
 };
 
 /**  One entry of `adb devices -l`. */
@@ -4617,12 +5006,25 @@ export type AndroidModule = {
 	applicationId: string | null,
 	/**  `:app:assembleFreeDebug`. */
 	assembleTask: string | null,
-	/**  `:app:testFreeDebugUnitTest`. */
+	/**  `:app:testFreeDebugUnitTest`; null when the variant has no unit tests. */
 	unitTestTask: string | null,
 	/**  `:app:connectedFreeDebugAndroidTest`, for the test build type only. */
 	androidTestTask: string | null,
 	/**  The activity with a `MAIN` / `LAUNCHER` intent filter, fully qualified. */
 	launcherActivity: string | null,
+	/**  Java and Kotlin folders of the selected variant's source sets (the debugger's sources). */
+	sourceRoots: string[],
+};
+
+/**
+ *  What the run device chooser lists: the devices adb knows and the AVDs, each running
+ *  AVD carrying its emulator's serial. `avd_error` says why there are no AVDs when the
+ *  emulator is missing or fails, which leaves the devices usable.
+ */
+export type AndroidRunTargets = {
+	devices: AndroidDevice[],
+	avds: Avd[],
+	avdError: string | null,
 };
 
 /**  Settings › Languages & Frameworks › Android: the SDK the project resolves to and what it lacks. */
@@ -4678,6 +5080,8 @@ export type AppInfo = {
 	dataDir: IpcPath,
 	/**  Linux on a Wayland display: GTK draws the frameless windows' shadow and resize edges. */
 	wayland: boolean,
+	/**  Linux: the WebKitGTK release the app runs against (`major.minor.micro`). */
+	webkitVersion: string | null,
 	/**  Caption buttons of the frameless title bar: the desktop's layout on Linux. */
 	windowButtons: WindowButtonLayout,
 };
@@ -4743,12 +5147,18 @@ export type AppearanceSettings = {
 	compactMode?: boolean,
 	/**  IDEA "Use smaller indents in trees": tool window trees indent less per level. */
 	smallTreeIndents?: boolean,
+	/**  Trees that opt in (the Project view) keep the folders containing the top row pinned while scrolling. */
+	treeStickyScroll?: boolean,
+	/**  Most folders the sticky stack holds (1-20). */
+	treeStickyScrollMaxRows?: number,
 	/**  Linux: WebKit animates each mouse wheel step */
 	smoothScrolling?: boolean,
 	fullPathInTitle?: boolean,
 	/**  Project tabs of a window group take the width of their names instead of sharing the row. */
 	projectTabsFitNames?: boolean,
 	projectColorsInToolbar?: boolean,
+	/**  Spread the project colour across the toolbar instead of centring it on the project icon. */
+	projectColorFullWidth?: boolean,
 	/**  Strength of the project colour tint in the window header, in percent (10–70). */
 	projectColorStrength?: number,
 	dndWithAltOnly?: boolean,
@@ -4797,6 +5207,11 @@ export type AppearanceSettings = {
 	mainToolbar?: MainToolbarSettings | null,
 	/**  Appearance › Background Image: an image shown through the IDE window. */
 	backgroundImage?: BackgroundImageSettings,
+	/**
+	 *  Translucent, blurred surfaces over the background image. `None` follows the
+	 *  selected theme: its `glass` defaults, or off.
+	 */
+	glass?: GlassSettings | null,
 	/**  Appearance › Presentation Assistant: the name and shortcut of each action run. */
 	presentationAssistant?: PresentationAssistantSettings,
 };
@@ -4887,6 +5302,9 @@ export type AssemblyType = {
 	forwardedTo: string | null,
 };
 
+/**  Three-state accounting status for any attached asset. */
+export type AssetUsageState = "invoked" | "loadedOnly" | "unused";
+
 export type AttachKind = "unity" | "java" | "node" | "python" | "dotnet" | "go" | "native";
 
 export type AttachableProcess = {
@@ -4901,6 +5319,15 @@ export type AttachableProcess = {
 	host: string | null,
 	port: number | null,
 };
+
+/**  Epistemic confidence of an observability attribution record. */
+export type AttributionConfidence = 
+/**  Directly observed via protocol metadata, explicit tool name, canonical file op, or IDE MCP server. */
+"observed" | 
+/**  Inferred from display title or heuristic matching on a generic ACP adapter. */
+"inferred" | 
+/**  Injected at session startup (e.g., `AGENTS.md` / `CLAUDE.md`); actual model attention cannot be proven. */
+"loadedOnly";
 
 /**  Editor › General › Auto Import (LSP code actions). */
 export type AutoImportSettings = {
@@ -5011,6 +5438,20 @@ days: number[]; hour: number; minute: number; timeZone: string } | { kind: "cron
 
 /**  Where an automation runs: in a project folder (checkout or fresh worktree) or as a standalone chat. */
 export type AutomationWorkspace = { kind: "project"; root: IpcPath; isolation?: Isolation; base?: string | null; autoCleanWorktree?: boolean } | { kind: "chatOnly" };
+
+/**  One AVD of `emulator -list-avds`. */
+export type Avd = {
+	/**  What `emulator -avd` takes (`Pixel_9_API_35`). */
+	name: string,
+	/**  `avd.ini.displayname` (`Pixel 9 API 35`), else the name with `_` as spaces. */
+	displayName: string,
+	/**  From the `target` or system image (`android-35`). */
+	apiLevel: number | null,
+	/**  The hardware profile (`hw.device.name`, `pixel_9`). */
+	device: string | null,
+	/**  The `emulator-NNNN` serial when it is running (matched by `list_avds`). */
+	serial: string | null,
+};
 
 /**
  *  A changelist a version control system keeps itself (`svn changelist`, a Perforce
@@ -5331,6 +5772,11 @@ export type BuildSettings = {
 	 *  yet, so cross-file code insight works before the first Run.
 	 */
 	xcodeIndexBuild?: boolean,
+	/**
+	 *  Compiler › Java Compiler › Additional command line parameters: extra `javac` arguments
+	 *  for projects built from their Project Structure.
+	 */
+	javacOptions?: string,
 };
 
 export type BuildSystem = "maven" | "gradle" | "cargo" | "go" | "typescript" | "cmake" | "dotnet" | "sbt" | 
@@ -6128,6 +6574,18 @@ export type ConflictKind =
 /**  Which version the user accepts, relative to the merge editor's labels. */
 export type ConflictSide = "ours" | "theirs";
 
+/**  The server, user and client of a workspace (`p4 info`). */
+export type Connection = {
+	serverAddress: string,
+	serverVersion: string,
+	user: string,
+	client: string,
+	clientRoot: IpcPath,
+	/**  The stream of a stream client (`//stream/main`). */
+	stream: string | null,
+	caseSensitive: boolean,
+};
+
 /**  The user's answer on an install or consent page. */
 export type Consent = {
 	/**
@@ -6451,6 +6909,7 @@ export type DataSource = {
 	port?: number | null,
 	database?: string,
 	user?: string,
+	auth?: DbAuth,
 	/**  SQLite database file (absolute, or relative to the project root). */
 	file?: IpcPath | null,
 	ssl?: DbSslMode,
@@ -6521,6 +6980,13 @@ export type DateFormatSettings = {
 	/**  "Today", "Yesterday", "5 min ago". */
 	pretty?: boolean,
 };
+
+/**  How a data source signs in (DataGrip's Authentication choice). */
+export type DbAuth = 
+/**  The user and password of the data source. */
+"userPassword" | 
+/**  The signed-in Windows account (SQL Server integrated security, Windows only). */
+"windows";
 
 export type DbCatalogDatabase = {
 	name: string,
@@ -7029,7 +7495,8 @@ export type DbTablePage = {
 export type DbTableSize = {
 	name: string,
 	dataBytes: number,
-	indexBytes: number,
+	/**  Some MySQL-compatible engines report NULL for INDEX_LENGTH. */
+	indexBytes: number | null,
 	totalBytes: number,
 };
 
@@ -7112,6 +7579,19 @@ export type DbWorkspaceJoinRelation = {
 	table: string,
 };
 
+export type DeadWeightAsset = {
+	id: string,
+	name: string,
+	kind: DeadWeightAssetKind,
+	attachedTasks: number,
+	estTokensPerTurn: number,
+	/**  Action target identifier (e.g., MCP server ID, skill name, or plugin ID) for 1-click disable. */
+	disableTarget?: string | null,
+	scope?: McpScope | null,
+};
+
+export type DeadWeightAssetKind = "mcpServer" | "agentPlugin" | "ideWasmPlugin" | "skill";
+
 /**  What a session's adapter supports, for enabling actions. */
 export type DebugCapabilities = {
 	restartFrame: boolean,
@@ -7155,6 +7635,8 @@ export type DebugCapabilities = {
 	disassemble: boolean,
 	/**  Steps can move by one instruction ([`DebugManager::step_instruction`]). */
 	instructionStepping: boolean,
+	/**  `evaluate` takes the `clipboard` context: the whole value as Copy Value should put it. */
+	clipboardContext?: boolean,
 };
 
 /**  A completion the adapter offers for an expression (DAP `completions`). */
@@ -7587,6 +8069,30 @@ export type DiffLaunch = {
 
 export type DiffLineSide = "left" | "middle" | "right";
 
+/**  Where `open-file-diff-at` scrolls the diff viewer (API 1.24): a zero-based line of one side. */
+export type DiffPosition = {
+	line: number,
+	side: ReviewSide,
+};
+
+/**  A complete replacement of the discussions for one immutable diff. */
+export type DiffReview = {
+	canComment: boolean,
+	threads: ReviewThread[],
+};
+
+/**  Actions are scoped to the key and path supplied when the diff opened. */
+export type DiffReviewAction = 
+/**  Zero-based, inclusive range. */
+{ kind: "comment"; side: ReviewSide; start: number; end: number; body: string } | { kind: "reply"; thread: string; body: string } | { kind: "setResolved"; thread: string; resolved: boolean };
+
+export type DiffReviewEvent = {
+	requestId: string,
+	key: string,
+	path: string,
+	action: DiffReviewAction,
+};
+
 /**  One side of a diff window's comparison (the UI's `DiffSide`, `diffInput.ts`). */
 export type DiffSide = 
 /**  File content at a Git revision (`HEAD`, `:0` = index, a commit id). */
@@ -7596,7 +8102,7 @@ export type DiffSide =
 /**  Another file (Compare With…, Compare Files). */
 { type: "file"; path: string; label?: string | null } | 
 /**  Literal text, such as clipboard contents or an editor selection. */
-{ type: "text"; jjImage?: string | null; text: string; label: string; absent?: boolean | null; jjBlame?: JjBlameTarget | null; labelDetail?: string | null } | 
+{ type: "text"; jjImage?: string | null; text: string; label: string; absent?: boolean | null; jjBlame?: JjBlameTarget | null; labelDetail?: string | null; editable?: boolean } | 
 /**  A Local History revision. */
 { type: "history"; id: string; label: string };
 
@@ -7932,6 +8438,11 @@ export type DocumentColor = {
 	blue: number | null,
 	alpha: number | null,
 	server: ServerId,
+	/**
+	 *  The color of a resource the range only names (Android's `@color/x`): a gutter icon, which
+	 *  the picker cannot write back.
+	 */
+	resource: boolean,
 };
 
 /**  Encoding and BOM currently applied to an open document. */
@@ -8012,6 +8523,24 @@ export type DocumentTextChange = {
 /**  A `dotnet` command the .NET tool window runs on a solution or project file. */
 export type DotnetCommand = "build" | "clean" | "restore";
 
+/**
+ *  The latest value of each System.Runtime counter the Counters tab shows; `None` until the
+ *  runtime reported it. Rates are per second.
+ */
+export type DotnetCounters = {
+	pid: number,
+	/**  Percent of all CPUs. */
+	cpu: number | null,
+	workingSetMb: number | null,
+	gcHeapMb: number | null,
+	gen0Gcs: number | null,
+	gen1Gcs: number | null,
+	gen2Gcs: number | null,
+	threadPoolQueue: number | null,
+	threadPoolThreads: number | null,
+	exceptions: number | null,
+};
+
 export type DotnetStatus = {
 	/**  `dotnet` is on the project's search path. */
 	found: boolean,
@@ -8021,6 +8550,12 @@ export type DotnetStatus = {
 	effective: string | null,
 	globalJson: GlobalJson | null,
 };
+
+/**
+ *  The process the Counters tab or a heap snapshot is about: a Run session's (the .NET program
+ *  in its process tree) or the program a debug session debugs.
+ */
+export type DotnetTarget = { kind: "run"; run: RunId } | { kind: "debug"; session: DebugSessionId };
 
 export type DotnetTestDiscovery = {
 	/**  The test assembly; TRX reports name it as the tests' `codeBase`. */
@@ -8240,6 +8775,8 @@ export type EditorLaunch = {
 	column?: number | null,
 	endLine?: number | null,
 	endColumn?: number | null,
+	/**  Echoed in the window's ready report, so the opener ignores a report of an earlier request. */
+	request?: string | null,
 };
 
 export type EditorSettings = {
@@ -8304,6 +8841,8 @@ export type EditorSettings = {
 	inlineCompletion?: InlineCompletionSettings,
 	/**  Gutter icon groups turned off (`run`, `breakpoints`, `bookmarks`, `vcs`, `blame`). */
 	gutterIconsDisabled?: string[],
+	/**  Opt-in gutter icon groups (off by default, `lambda`) turned on. */
+	gutterIconsEnabled?: string[],
 	showGutterIcons?: boolean,
 	codeStyle?: CodeStyleSettings,
 	encodings?: EncodingSettings,
@@ -8359,6 +8898,13 @@ export type EncodingSettings = {
 
 export type EntryKind = "file" | "dir" | "symlink";
 
+/**  The entries a `lazyEnum` form field offers for `query` (`interactive/listEnum`). */
+export type EnumQuery = {
+	source: string,
+	config?: string | null,
+	query: string,
+};
+
 /**  What Reload Environment changed. */
 export type EnvReloaded = {
 	/**  Names of the variables new child processes now get differently (added, changed or removed). */
@@ -8398,7 +8944,7 @@ export type ErrorKind = "notFound" | "alreadyExists" | "permissionDenied" | "inv
 "unavailable" | "io" | "protocol" | "internal";
 
 /**  Kinds of workbench events a plugin can subscribe to (`on-event:<kind>`). */
-export type EventKind = "document-changed" | "websocket-ready" | "file-closed" | "settings-changed" | "input-mode-changed" | "run-started" | "run-output" | "run-exited" | "terminal-exited" | "content-tab-action" | "extensions-changed" | "file-opened" | "file-saved" | "files-changed" | "editor-focused" | "caret-moved" | "action-performed" | "vcs-changed" | 
+export type EventKind = "document-changed" | "websocket-ready" | "file-closed" | "settings-changed" | "input-mode-changed" | "run-started" | "run-output" | "run-exited" | "terminal-exited" | "content-tab-action" | "diff-review-action" | "extensions-changed" | "file-opened" | "file-saved" | "files-changed" | "editor-focused" | "caret-moved" | "action-performed" | "vcs-changed" | 
 /**  Problems of the window's files changed (a language server or a report). */
 "problems-changed" | 
 /**  A project was closed (or its window closed): the project root path. */
@@ -8416,7 +8962,12 @@ export type EventKind = "document-changed" | "websocket-ready" | "file-closed" |
  *  A Java debug session redefined classes through HotSwap (API 1.23):
  *  JSON `{session, config, classes, error}` (`Event::Other`).
  */
-"java-classes-redefined" | "scheduled" | 
+"java-classes-redefined" | 
+/**
+ *  An agent provider's cached usage limits changed or were cleared (API 1.24):
+ *  JSON `{provider}` (`Event::Other`, requires `agents.limits`).
+ */
+"agent-limits-changed" | "scheduled" | 
 /**  A timer the plugin set with `events.schedule` fired (API 1.21); delivered without subscribing. */
 "timer";
 
@@ -8974,6 +9525,8 @@ export type FocusedEditor = {
 	/**  Zero-based lines and UTF-16 columns, end exclusive. */
 	selection: Range,
 	selectedText: string,
+	/**  Only get_current_file treats the last text tab as current while an agent tab is active. */
+	agentFallback?: boolean,
 };
 
 export type FoldKind = "region" | "comment" | "imports" | "compact";
@@ -9006,19 +9559,36 @@ export type FontFamily = {
 	monospaced: boolean,
 };
 
-/**  The string form supported by gopls's experimental interactive command protocol. */
+/**
+ *  An answer of gopls's experimental interactive command protocol. Every input type the
+ *  client supports (string, enum, lazyEnum, file) answers with a string: text as typed,
+ *  an entry's `value` or a document URI.
+ */
 export type FormAnswer = {
 	id: string,
 	value: string,
 };
 
+/**  One option of an `enum` form field, or of a `lazyEnum`'s `interactive/listEnum` response. */
+export type FormEnumEntry = {
+	value: string,
+	description: string,
+};
+
 export type FormField = {
 	id: string,
 	description: string,
+	type: FormFieldType,
 	required: boolean,
 	default?: string | null,
 	error?: string | null,
 };
+
+/**
+ *  The input kind of an interactive form field (gopls's experimental protocol). Only the
+ *  kinds the client renders are parsed; anything else stays unsupported.
+ */
+export type FormFieldType = { kind: "string" } | { kind: "enum"; entries: FormEnumEntry[] } | { kind: "lazyEnum"; source: string; config?: string | null } | { kind: "file"; existence: number; type: number; filters?: string[] };
 
 export type FormatOptions = {
 	tabSize: number,
@@ -9084,6 +9654,30 @@ export type FunctionBreakpoint = {
 	enabled: boolean,
 };
 
+/**  `dotnet-gcdump report` of a captured heap: live objects by type, largest first. */
+export type GcHeap = {
+	pid: number,
+	/**  The `.gcdump` file, for PerfView or Visual Studio. */
+	file: IpcPath,
+	bytes: number,
+	objects: number,
+	types: GcHeapType[],
+};
+
+export type GcHeapType = {
+	name: string,
+	/**  The assembly file, e.g. `System.Private.CoreLib.dll`; empty when the report names none. */
+	module: string,
+	count: number,
+	/**
+	 *  Bytes of one object, as `dotnet-gcdump report` lists them (the type's size from the
+	 *  first object it saw, so strings and arrays of other lengths differ).
+	 */
+	size: number,
+	/**  `size` × `count`: exact for fixed-size types, an estimate for strings and arrays. */
+	total: number,
+};
+
 export type GeneralSettings = {
 	reopenLastProject?: boolean,
 	confirmExit?: boolean,
@@ -9125,6 +9719,8 @@ export type GeneratorInfo = {
 	name: string,
 	group: string,
 	icon: string,
+	/**  Sanitized SVG markup when the generator provides a custom plugin icon. */
+	iconSvg?: string | null,
 	order: number,
 	description: string,
 	/**  Apple platforms whose tab of the Xcode Project chooser lists it; empty for other generators. */
@@ -9282,6 +9878,8 @@ export type GitSettings = {
 	 */
 	inlineBlameClickable?: boolean,
 	showBranchInProjectView?: boolean,
+	/**  Also show incoming/outgoing commit counts and the working-tree marker beside the branch. */
+	showSyncDetailsInProjectView?: boolean,
 	/**  Branch operations from the branches popup act on every repository of the project. */
 	syncBranchOperations?: boolean,
 	/**  Path to the git executable; empty = auto-detect. */
@@ -9354,6 +9952,19 @@ export type GithubSettings = {
 	 *  Empty means automatic (`gh`'s own active account, with no `GH_TOKEN` injected).
 	 */
 	account?: string,
+};
+
+/**  Appearance › Glass: translucent, blurred surfaces that let the background image show. */
+export type GlassSettings = {
+	enabled?: boolean,
+	/**  Percent, 0–100: how opaque the workbench surfaces stay (100 is opaque). */
+	uiSolidity?: number,
+	/**  Percent, 0–100: how opaque menus, popups and dialogs stay. */
+	popupSolidity?: number,
+	/**  Blur radius in pixels, 0–40. */
+	blur?: number,
+	/**  Percent, 100–300. */
+	saturation?: number,
 };
 
 /**  The `global.json` `dotnet` reads for the project: the nearest one at or above its folder. */
@@ -9464,6 +10075,8 @@ export type GradleProject = {
 	build?: string | null,
 	/**  The project's `Test` tasks, or null before Gradle reports the project. */
 	testTasks?: GradleTestTask[] | null,
+	/**  Whether the last sync reported an Android plugin in the project. */
+	android?: boolean,
 };
 
 /**  IDEA's "Build and run using" for Gradle builds; IDEA defaults to Gradle. */
@@ -9869,6 +10482,11 @@ export type HttpExchange = {
 	 *  or when reading history written before scripts existed.
 	 */
 	script?: HttpScriptResult | null,
+	/**
+	 *  Pre-request script logs. Absent when the request had no pre-request script,
+	 *  or when reading history written before the field existed.
+	 */
+	preScript?: HttpPreScriptResult | null,
 };
 
 export type HttpHistoryEntry = {
@@ -9886,6 +10504,14 @@ export type HttpHistoryEntry = {
 	error: string | null,
 };
 
+/**
+ *  Logs from the pre-request scripts of one request. No tests and no error:
+ *  a script error prevents the request from being sent.
+ */
+export type HttpPreScriptResult = {
+	logs: string[],
+};
+
 /**  One request of a file, as shown by the gutter and the Run All list. */
 export type HttpRequestBlock = {
 	/**  0-based index among the file's requests. */
@@ -9899,6 +10525,8 @@ export type HttpRequestBlock = {
 	/**  First and last line (0-based, inclusive) of the block, separator excluded. */
 	startLine: number,
 	endLine: number,
+	/**  `"request"` or `"run"`. */
+	kind: string,
 };
 
 export type HttpResponse = {
@@ -9971,6 +10599,8 @@ export type IdeEvent =
 { type: "mcpBackgroundProjectsChanged" } | 
 /**  A phone paired with this desktop, connected, disconnected or was removed. */
 { type: "mobileDevicesChanged" } | 
+/**  The embedded web server started or stopped (any window may show its state). */
+{ type: "webServerStatusChanged" } | 
 /**  Agent automations, run history, or session schedules changed on the host. */
 { type: "automationsChanged" } | 
 /**  A window entered or left full screen, itself or as a member of a full-screen window group. */
@@ -9992,6 +10622,8 @@ oomConfigPath?: string | null } | { type: "projectTrustChanged"; root: IpcPath; 
 { type: "flutterDevices"; list: FlutterDeviceList } | 
 /**  The Unity Editor that has the project open started, stopped, or changed state. */
 { type: "unityEditor"; state: UnityEditorState } | 
+/**  The running Unity Editor's com.unity.pipeline service changed state. */
+{ type: "unityPipeline"; state: UnityPipelineState } | 
 /**  Files or directories changed on disk (after debouncing, ignore rules applied). */
 { type: "fsChanged"; created: IpcPath[]; modified: IpcPath[]; removed: IpcPath[]; 
 /**  Subtrees whose ignore rules changed, after the matchers were rebuilt. */
@@ -10316,6 +10948,19 @@ export type InlineCompletionSettings = {
 	disabledLanguages?: string[],
 };
 
+/**  One installed keyboard layout, identified by the Win32 HKL pointer value. */
+export type InputMethodLayout = {
+	hkl: string,
+	language: string,
+};
+
+/**  The input state observed on the focused window's thread. */
+export type InputMethodState = {
+	language: string,
+	hkl: string,
+	ime_open: boolean,
+};
+
 /**  The focused editor's input mode and optional visual sub-mode. */
 export type InputMode = {
 	path: string,
@@ -10504,6 +11149,14 @@ export type Instruction = {
 	symbol?: string | null,
 };
 
+export type IntegrateKind = 
+/**  `p4 integrate`: branch or propagate between two paths. */
+"integrate" | 
+/**  `p4 merge`: bring the source's changes in for resolving. */
+"merge" | 
+/**  `p4 copy`: make the target identical to the source. */
+"copy";
+
 export type IntellijThemeFile = {
 	/**  The `themeProvider` id (what `laf.xml` names), or the file name without `.theme.json`. */
 	id: string,
@@ -10536,6 +11189,13 @@ export type InterfaceMember = {
 
 /**  Why an in-flight turn stopped before completing. */
 export type InterruptionReason = "windowClose" | "quit" | "restart" | "backendUpgrade" | "backendStop" | "unexpectedExit" | "networkTimeout" | "cursorCapacity";
+
+/**  A value of a settings layer that doesn't deserialize: its key path and serde's message. */
+export type InvalidSetting = {
+	/**  Empty when the entire layer was ignored. */
+	path: string[],
+	message: string,
+};
 
 /**  Optional parts of the invalidation; the symbol index is always rebuilt. */
 export type InvalidateCachesOptions = {
@@ -10571,6 +11231,23 @@ export type IpcBytes = string;
 /**  A path field of an IPC type. */
 export type IpcPath = string;
 
+/**  Summary of a paired P2P remote host exposed to the frontend. */
+export type IrohHostInfo = {
+	id: string,
+	name: string,
+	pairedAt: number,
+	sshConfig?: string | null,
+};
+
+/**  Live transport diagnostics for an active or probed `iroh://` remote host. */
+export type IrohLinkInfo = {
+	hostId: string,
+	direct: boolean,
+	rttMs: number | null,
+	/**  True when `OPENIDEA_IROH_RELAY_URL` is configured instead of n0's rate-limited public relay. */
+	customRelay: boolean,
+};
+
 export type Isolation = 
 /**  A new git worktree on its own branch. */
 "worktree" | 
@@ -10588,6 +11265,13 @@ export type IssueLink = {
 export type JavaBuildStatus = "failed" | "succeeded" | 
 /**  Compiled, but some project has compile errors. */
 "withErrors" | "cancelled";
+
+/**  The `.class` file Show Bytecode found for a type. */
+export type JavaClassFile = 
+/**  `stale`: the source was saved after the class was compiled. */
+{ kind: "found"; path: IpcPath; stale: boolean } | 
+/**  The module's output has no such class yet. */
+{ kind: "missing" };
 
 /**
  *  One Java debug session's HotSwap reload (API 1.23): which session (its debug session id and
@@ -11210,6 +11894,8 @@ export type LanguageServerSettings = {
 };
 
 export type LanguagesSettings = {
+	/**  User-registered installations by SDK kind. JDK and Python keep their existing lists. */
+	sdks?: { [key in string]: string[] },
 	/**  Explicit plugin formatter, by language id. Empty entries use the normal formatter policy. */
 	pluginFormatters?: { [key in string]: string },
 	python?: PythonSettings,
@@ -11234,6 +11920,8 @@ export type LanguagesSettings = {
 	swift?: SwiftSettings,
 	android?: AndroidSettings,
 	unity?: UnitySettings,
+	/**  Build Tools › sbt. */
+	sbt?: SbtSettings,
 };
 
 export type LargeCommitFile = {
@@ -11598,11 +12286,25 @@ export type LogcatLine = {
 	level: LogcatLevel,
 	tag: string,
 	message: string,
+	/**
+	 *  The writing process's name (`com.example.app:remote`, `/system/bin/surfaceflinger`),
+	 *  when the device's process list or ActivityManager named its PID.
+	 */
+	processName?: string | null,
+};
+
+export type LoginStatus = {
+	loggedIn: boolean,
+	user: string,
+	/**  Seconds until the ticket expires, when the server says. */
+	expiresIn: number | null,
 };
 
 export type LspRefreshKind = "inlayHints" | "semanticTokens" | "codeLens" | 
 /**  An import or classpath update may have changed inheritance search results. */
 "inheritance" | 
+/**  A Java import completed. The resolved libraries may have changed. */
+"javaClasspath" | 
 /**  The Dart server published a document's Flutter outline. */
 "flutterOutline" | 
 /**  Spring bean markers of open documents may have changed. */
@@ -11635,10 +12337,24 @@ export type MarkdownCommandDirectory =
 /**  The Markdown file's parent folder. */
 "file";
 
+export type MarkdownDefaultViewMode = 
+/**  Remember the last layout mode chosen in a Markdown tab. */
+"remember" | 
+/**  Always open Markdown tabs in Editor Only mode. */
+"editor" | 
+/**  Always open Markdown tabs in Live Preview mode (MDX falls back to Editor and Preview). */
+"live" | 
+/**  Always open Markdown tabs in Editor and Preview mode. */
+"split" | 
+/**  Always open Markdown tabs in Preview Only mode. */
+"preview";
+
 export type MarkdownPreviewLayout = "sideBySide" | "stacked";
 
 /**  Languages & Frameworks › Markdown. Like IDEA's, it is application-level only. */
 export type MarkdownSettings = {
+	/**  Initial layout mode when opening or restoring a Markdown tab (`remember` uses the last chosen mode). */
+	defaultViewMode?: MarkdownDefaultViewMode,
 	previewLayout?: MarkdownPreviewLayout,
 	/**  Preview (and notebook Markdown cell) font size in px; unset follows the editor font size. */
 	previewFontSize?: number | null,
@@ -12155,6 +12871,27 @@ export type McpServerStatus = {
 	stdioCommand: string[],
 };
 
+/**  Aggregated usage for one MCP server (built-in `openidea` or external). */
+export type McpServerUsage = {
+	name: string,
+	serverId?: string | null,
+	scope?: McpScope | null,
+	builtin: boolean,
+	enabledInSession: boolean,
+	state: AssetUsageState,
+	calls: number,
+	failures: number,
+	totalMs: number,
+	avgMs: number,
+	permissionWaitMs: number,
+	outputBytes: number,
+	toolCount: number,
+	estSchemaTokens: number,
+	plugin?: AgentPluginRef | null,
+	confidence: AttributionConfidence,
+	tools: ToolUsageRow[],
+};
+
 /**  One tool advertised by an MCP server during `tools/list`. */
 export type McpToolSummary = {
 	name: string,
@@ -12182,7 +12919,16 @@ export type McpUiRequest = { type: "confirm"; client: string; tool: string; subj
  *  The project is served without a window: the request shows in another project's window,
  *  which names it and keeps the keyboard focus where it is.
  */
-background?: boolean } | { type: "openFile"; path: IpcPath; line: number | null; column: number | null } | { type: "agentRun"; name: string; command: string; cwd: IpcPath; env: { [key in string]: string }; target: McpAgentRunTarget } | { type: "runConfiguration"; config: unknown } | 
+background?: boolean } | { type: "openFile"; path: IpcPath; line: number | null; column: number | null; 
+/**
+ *  1-based end of the range to select, exclusive; the window and the host may be of
+ *  different builds in remote development, so the newer fields default.
+ */
+endLine?: number | null; endColumn?: number | null; 
+/**  `None` preserves agent focus and otherwise focuses the editor. */
+focus?: boolean | null; 
+/**  `None` opens a regular tab. */
+preview?: boolean | null } | { type: "agentRun"; name: string; command: string; cwd: IpcPath; env: { [key in string]: string }; target: McpAgentRunTarget } | { type: "runConfiguration"; config: unknown } | 
 /**  Start a run configuration in Debug mode as the IDE's Debug action would. */
 { type: "debugConfiguration"; config: unknown } | 
 /**
@@ -12215,6 +12961,28 @@ export type MemoryCategory =
 "app" | "languageServer" | 
 /**  Debug adapters, Run processes, terminal shells and other children. */
 "process";
+
+/**
+ *  Aggregated usage for one memory / instruction / rule file, explicitly separating
+ *  `Observed` file reads/writes from `LoadedOnly` startup instructions.
+ */
+export type MemoryUsageRow = {
+	id: string,
+	title: string,
+	kind: AgentMemoryKind,
+	source: AgentMemorySource,
+	path: IpcPath,
+	state: AssetUsageState,
+	ops: AgentMemoryOp[],
+	readCount: number,
+	writeCount: number,
+	approxTokens: number,
+	lineCount: number,
+	byteLen: number,
+	plugin?: AgentPluginRef | null,
+	confidence: AttributionConfidence,
+	turnsUsed: number[],
+};
 
 /**  Localised labels and keymap accelerators, pushed by the frontend. */
 export type MenuConfig = {
@@ -12379,6 +13147,16 @@ export type MobilePairing = {
 	desktop: string,
 };
 
+/**  Tools › Mobile Pairing: how phones pair with this machine (`[mobile]`). */
+export type MobileSettings = {
+	/**
+	 *  The relay URLs pairing tries, separated by commas or whitespace
+	 *  (`https://relay.example:3340`); defaults to the built-in relay. For a self-hosted
+	 *  relay, to cut latency or when the built-in one is unreachable. Takes effect on restart.
+	 */
+	relayUrls?: string,
+};
+
 /**  Dependency entry of a module (Project Structure › Modules › Dependencies). */
 export type ModuleDependency = {
 	/**  `"library"` (references a `ProjectLibrary` by name or path) or `"module"` (references another module). */
@@ -12472,8 +13250,10 @@ export type NavigationFiles = {
 	paths: IpcPath[],
 	indexing: boolean,
 	extensions: string[],
+	/**  File names indexed whatever their extension, exact or with `*` / `?` (API 1.24). */
+	filenames: string[],
 	/**
-	 *  In-scope files matching `extensions`; `paths` holds the first
+	 *  In-scope files matching `extensions` or `filenames`; `paths` holds the first
 	 *  `MAX_NAVIGATION_FILES` of them by path.
 	 */
 	total: number,
@@ -12537,6 +13317,8 @@ export type NewAgentTask = {
 	 *  restart, and the agent keeps no session history of its own for it.
 	 */
 	ephemeral?: boolean,
+	/**  Restrict this ephemeral task to rewriting a draft with a verified model and read-only mode. */
+	promptOptimization?: boolean,
 	/**  Starts a swarm: the task becomes its coordinator. */
 	swarm?: boolean,
 };
@@ -12668,6 +13450,11 @@ export type NotificationSettings = {
 
 export type NotifyLevel = "info" | "warning" | "error";
 
+/**  Filter selecting which slice of a task session to inspect. */
+export type ObservabilityScope = { kind: "session" } | { kind: "turn"; 
+/**  1-based turn index. */
+turn: number } | { kind: "subagent"; id: string };
+
 /**  Why a dependency occurrence is not part of the resolved graph. */
 export type Omission = 
 /**  Another occurrence of the same version is nearer the root. */
@@ -12693,6 +13480,44 @@ export type OpenProject = {
 	current: boolean,
 	/**  Where the project lives when the window is connected to a remote host (`root` is then a path there). */
 	remote: RemoteTarget | null,
+};
+
+/**  A file opened in the workspace (`p4 opened`, with its resolve state). */
+export type OpenedFile = {
+	path: IpcPath,
+	relPath: string,
+	depotFile: string,
+	/**  `edit`, `add`, `delete`, `branch`, `integrate`, `move/add`, `move/delete`, `import`, `archive`. */
+	action: string,
+	/**  The pending changelist holding it; 0 is the default changelist. */
+	change: number,
+	fileType: string,
+	haveRev: number | null,
+	headRev: number | null,
+	/**  A newer revision or an integration waits to be resolved. */
+	unresolved: boolean,
+	/**  Workspace-relative path the file was moved from (`move/add`). */
+	movedFrom: string | null,
+	locked: boolean,
+	/**  Others who have it opened, as `user@client`. */
+	otherOpen: string[],
+};
+
+/**  The outcome of a command over many files: what it did and what the server said. */
+export type OperationResult = {
+	files: AffectedFile[],
+	/**  Notes and warnings: "file(s) up-to-date", "must resolve before submitting"… */
+	messages: string[],
+};
+
+export type OtelExportResult = {
+	json: string,
+	spanCount: number,
+	truncated?: boolean,
+	pushedToOtlp: boolean,
+	otlpRejectedSpans?: number,
+	otlpStatus?: number | null,
+	otlpError?: string | null,
 };
 
 export type OutgoingCommits = {
@@ -12726,6 +13551,23 @@ export type OutlineItem = {
 export type OutputChunk = { kind: "stdout"; text: string } | { kind: "stderr"; text: string } | 
 /**  System message from the IDE (command line echo, exit code). */
 { kind: "system"; text: string };
+
+/**  What `p4_integrate` does: `source` into `target` (depot or local file arguments). */
+export type P4Integration = {
+	kind: IntegrateKind,
+	source: string,
+	target: string,
+	/**  The changelist receiving the opened files (`None` = default). */
+	change: number | null,
+	/**  Report what would be opened, without opening it. */
+	preview: boolean,
+};
+
+/**  A Perforce workspace of the project. */
+export type P4WorkspaceInfo = {
+	root: IpcPath,
+	connection: Connection,
+};
 
 /**  A text file of a package the UI generated, at its `/`-separated path in the package. */
 export type PackageFile = {
@@ -12816,8 +13658,8 @@ export type PatchSource =
 { from: "staging"; entries: StagingPatchEntry[]; reverse: boolean } | 
 /**  Changes made by these commits (oldest first). */
 { from: "commits"; commits: string[]; reverse: boolean } | 
-/**  Selected files between two revisions, including both paths of a rename. */
-{ from: "revisions"; before: string; after: string; paths: string[] };
+/**  Selected files between revisions. A null endpoint denotes the working tree. */
+{ from: "revisions"; before: string | null; after: string | null; paths: string[] };
 
 export type PatchTarget = "project" | "repository";
 
@@ -12825,6 +13667,17 @@ export type PatchTarget = "project" | "repository";
 export type PathCompletion = {
 	name: string,
 	dir: boolean,
+};
+
+/**  A pending changelist of this workspace with the files opened in it. */
+export type PendingChangelist = {
+	/**  0 is the default changelist. */
+	number: number,
+	description: string,
+	timeMs: number | null,
+	files: OpenedFile[],
+	/**  It has shelved files. */
+	shelved: boolean,
 };
 
 export type PendingCommitApply = {
@@ -12841,6 +13694,12 @@ export type PendingLimitRemoval = {
 	cpus: boolean,
 	memory: boolean,
 };
+
+/**
+ *  The formatter of PHP files. `Auto`: PHP-CS-Fixer when the project has its configuration, else
+ *  Laravel Pint when it has `pint.json`, else the language server.
+ */
+export type PhpFormatterChoice = "auto" | "phpCsFixer" | "pint" | "languageServer";
 
 /**  A PHP version and where it comes from. */
 export type PhpLanguageLevel = {
@@ -12899,6 +13758,13 @@ export type PhpSettings = {
 	 *  `~/`, or relative to the project.
 	 */
 	phpstanConfig?: string,
+	/**
+	 *  Laravel Pint configuration file for Reformat Code; empty = the `pint.json` beside the
+	 *  `vendor` folder of `vendor/bin/pint`. Absolute, `~/`, or relative to the project.
+	 */
+	pintConfig?: string,
+	/**  What Reformat Code formats PHP files with. */
+	formatter?: PhpFormatterChoice,
 };
 
 /**  A PHP interpreter's version and the Xdebug it loads. */
@@ -12986,7 +13852,9 @@ export type PluginEvent =
 /**  Reply to a content action in this window. */
 { type: "contentTabReply"; pluginId: string; requestId: string; reply: ContentTabReply } | 
 /**  Open two texts in this window's diff viewer. */
-{ type: "openDiff"; pluginId: string; diff: FileDiff; fileName: string | null } | 
+{ type: "openDiff"; pluginId: string; diff: FileDiff; fileName: string | null; 
+/**  The line the viewer scrolls to (`open-file-diff-at`). */
+at?: DiffPosition | null } | { type: "openReviewDiff"; pluginId: string; session: string; diff: FileDiff; path: string; review: DiffReview } | 
 /**  Plugins, their status or their contributions changed: re-fetch `plugin_list`. */
 { type: "commandsChanged" } | 
 /**  Complete replacement of one plugin's project-scoped decorations. */
@@ -13016,11 +13884,18 @@ export type PluginEvent =
 { type: "executeCommand"; requestId: string; id: string; arg: string | null; chain: string[] } | 
 /**  Cached document associations were disposed (reload, disable or failure). */
 { type: "documentIndexesChanged" } | 
+/**  The plugin's line markers may have changed in one file or throughout the project. */
+{ type: "lineMarkersChanged"; pluginId: string; root: IpcPath; path: IpcPath | null; languages: string[] } | 
 /**
  *  The routes `plugin_id` reports for the project `root` may have changed:
  *  ask `plugin_endpoints` again.
  */
 { type: "endpointsChanged"; pluginId: string; root: IpcPath } | 
+/**
+ *  The dynamic run configurations `plugin_id` exports for `root` changed:
+ *  reload `run_configs`.
+ */
+{ type: "runConfigurationsChanged"; pluginId: string; root: IpcPath } | 
 /**
  *  The marketplace offers newer versions of installed plugins (announced
  *  once per set of versions).
@@ -13155,7 +14030,12 @@ export type PluginInfo = {
 	source: PluginSource,
 	/**  Package directory. */
 	path: IpcPath,
+	/**  Effective enablement in the requesting window's project (or globally when no project is open). */
 	enabled: boolean,
+	/**  Global enablement, before any per-project override. */
+	globalEnabled?: boolean,
+	/**  Explicit per-project override for the requesting window's project (`None` inherits `global_enabled`). */
+	projectOverride?: boolean | null,
 	status: PluginStatus,
 	error: string | null,
 	hasCode: boolean,
@@ -13361,6 +14241,24 @@ export type PluginUpdate = {
 	id: string,
 	name: string,
 	version: string,
+};
+
+/**  Unified plugin rollup spanning Agent Plugin Bundles, IDE WASM Plugins, and IDE Core MCP. */
+export type PluginUsageRow = {
+	id: string,
+	name: string,
+	ecosystem: AgentPluginEcosystem,
+	enabled: boolean,
+	state: AssetUsageState,
+	mcpCalls: number,
+	skillUses: number,
+	memoryOps: number,
+	failures: number,
+	totalMs: number,
+	attachedMcpServers: number,
+	attachedSkills: number,
+	attachedMemories: number,
+	confidence: AttributionConfidence,
 };
 
 /**  An active stripe badge of a plugin view in the requesting window (API 1.21). */
@@ -13626,6 +14524,12 @@ export type ProfileSpec =
  *  allocation modes the last frame of a JVM stack is the allocated type.
  */
 { kind: "folded"; profiler: string; dir: IpcPath; ext: string; base: IpcPath; jvmRoot: IpcPath | null; mode: ProfileMode } | 
+/**
+ *  The speedscope JSON `dotnet-trace` wrote: CPU samples of every thread. When the tracer
+ *  was ended before it converted (Stop on Windows ends the process tree at once), `tracer`
+ *  converts the `.nettrace` beside `file` first.
+ */
+{ kind: "speedscope"; file: IpcPath; tracer: string | null } | 
 /**  `perf script -i <data>` output. */
 { kind: "perf"; perf: string; data: IpcPath; cwd: IpcPath; env: { [key in string]: string } };
 
@@ -14434,6 +15338,7 @@ export type RemoteProject = {
 	serverVersion: string,
 	os: string,
 	idlePolicy?: RemoteIdlePolicy | null,
+	serverMismatch?: RemoteServerMismatch | null,
 	/**  Commands routed to the server (the rest run locally). */
 	commands: string[],
 	project: ProjectInfo,
@@ -14452,6 +15357,13 @@ export type RemoteRecent = {
 	openedAtMs: number | null,
 };
 
+export type RemoteServerMismatch = {
+	serverVersion: string,
+	appVersion: string,
+	serverBuild?: string | null,
+	expectedBuild?: string | null,
+};
+
 export type RemoteSession = {
 	target: RemoteTarget,
 	root: string,
@@ -14461,6 +15373,7 @@ export type RemoteSession = {
 	commands: string[],
 	idlePolicy?: RemoteIdlePolicy | null,
 	takenOver?: boolean,
+	serverMismatch?: RemoteServerMismatch | null,
 };
 
 export type RemoteSkillBrowseResult = {
@@ -14519,7 +15432,24 @@ export type RemoteTarget =
  *  The dev container of local folder `folder`, built and started with the Dev Containers CLI;
  *  `config` is its `devcontainer.json`, relative to the folder (empty = the default one).
  */
-{ kind: "devContainer"; folder: string; config: string };
+{ kind: "devContainer"; folder: string; config: string } | 
+/**  A paired remote `openidea-server` host reachable over iroh P2P (`host`: its EndpointId). */
+{ kind: "iroh"; host: string };
+
+/**  How an active P2P host's `openidea-server` was updated. */
+export type RemoteUpgradeMethod = 
+/**  Downloaded and verified directly from GitHub/CNB releases on the remote host. */
+"release" | 
+/**  Streamed from this desktop's local/cached binary over a dedicated P2P QUIC stream. */
+"upload" | 
+/**  Installed and restarted in the background through the host's linked SSH configuration. */
+"ssh";
+
+export type RemoteUpgradeResult = {
+	version: string,
+	build: string,
+	method: RemoteUpgradeMethod,
+};
 
 export type Renamed = {
 	/**  Indexed names always require preview, including a single-file rename. */
@@ -14607,6 +15537,18 @@ export type RequirementShortfall = {
 /**  `git reset` modes offered by Reset Current Branch to Here. */
 export type ResetMode = "soft" | "mixed" | "hard" | "keep";
 
+export type ResolveMode = 
+/**  `-am`: merge, leaving files with conflicts unresolved. */
+"merge" | 
+/**  `-as`: accept whichever side changed; skip files both changed. */
+"safe" | 
+/**  `-af`: merge and accept the result even with conflict markers. */
+"forceMerge" | 
+/**  `-ay`: keep the workspace file. */
+"yours" | 
+/**  `-at`: take the depot's file. */
+"theirs";
+
 /**  A mapping resolved by the backend for the Remote Host browser. */
 export type ResolvedMapping = {
 	local: IpcPath,
@@ -14644,6 +15586,63 @@ export type ResumeInterruptedPolicy =
 "window" | 
 /**  Settle quietly to Ready with no Interrupted markers or balloons. */
 "off";
+
+export type ReviewComment = {
+	author: string,
+	body: string,
+	date: string,
+};
+
+export type ReviewFile = {
+	name: string,
+	comparisonKey: string,
+	status: ReviewStatus,
+};
+
+export type ReviewModel = {
+	rows: ReviewRow[],
+	directory: boolean,
+	toolbar: ViewButton[],
+	status: string | null,
+};
+
+export type ReviewReply = { kind: "mounted"; value: string } | { kind: "fallback" } | { kind: "model"; value: ReviewModel } | { kind: "message"; value: string } | { kind: "diff"; value: FileDiff } | { kind: "opened"; value: {
+	diff: FileDiff,
+	name: string | null,
+} } | { kind: "discussion"; value: {
+	session: string,
+	diff: FileDiff,
+	path: string,
+	review: DiffReview,
+} } | { kind: "done" };
+
+export type ReviewRequest = { kind: "open" } | { kind: "render" } | { kind: "preview"; value: ReviewTarget } | { kind: "activate"; value: ReviewTarget } | { kind: "tree"; value: ViewEvent } | { kind: "groupByDirectory"; value: boolean } | { kind: "expandAll" } | { kind: "collapseAll" } | { kind: "locate"; value: string } | { kind: "close" };
+
+export type ReviewRow = {
+	item: ViewTreeItem,
+	file: ReviewFile | null,
+};
+
+export type ReviewSide = "left" | "right";
+
+export type ReviewStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "untracked" | "conflicted" | "typeChanged";
+
+export type ReviewTarget = {
+	rowKey: string,
+	comparisonKey: string,
+};
+
+export type ReviewThread = {
+	id: string,
+	side: ReviewSide,
+	/**  Zero-based, inclusive range in the original side's text. */
+	start: number,
+	end: number,
+	resolved: boolean,
+	canReply: boolean,
+	canResolve: boolean,
+	comments: ReviewComment[],
+};
 
 /**  A file changed across several commits: its content at `before` ↔ at `after`. */
 export type RevisionChange = {
@@ -14877,6 +15876,17 @@ export type RunStarted = {
 };
 
 /**
+ *  One request a `run` expands to. `file` is the file that contains the request.
+ *  `overrides` are closest-to-the-user first: an outer `(@…)` wins over an inner one.
+ */
+export type RunStep = {
+	file: IpcPath,
+	text: string,
+	index: number,
+	overrides: ([string, string])[],
+};
+
+/**
  *  Build, Execution, Deployment › Run Targets: run configurations on another machine
  *  or in a container.
  */
@@ -15013,6 +16023,35 @@ export type SbtProject = {
 	root: boolean,
 	/**  The external libraries of the last sbt sync; empty until one ran with dependencies. */
 	dependencies?: SbtDependency[],
+	/**  The project's test tasks, or null before a sync reported them. */
+	testTasks?: SbtTestTask[] | null,
+};
+
+/**  Build Tools › sbt. */
+export type SbtSettings = {
+	/**
+	 *  Linked build directories; absent preserves automatic discovery, empty unlinks all builds.
+	 *  Inside the opened project a folder is project-relative with forward slashes; outside it,
+	 *  the canonical absolute path.
+	 */
+	linkedProjects?: string[] | null,
+	/**  sbt home (or its `sbt` executable); empty = the build's `sbt` script, else `sbt` on `PATH`. */
+	home?: string,
+};
+
+/**  A test task of a project, as its last sync reported it. */
+export type SbtTestTask = {
+	/**
+	 *  The task path scoped with the configuration that runs the tests (`Test/testOnly`,
+	 *  `MyIT/testOnly` for a custom configuration); run as `<project id>/<path>`,
+	 *  `core/Test/testOnly`.
+	 */
+	path: string,
+	/**
+	 *  The source folders of the configuration holding the tests, relative to the opened
+	 *  project root; empty when the sync did not report the configuration.
+	 */
+	sourceFolders: string[],
 };
 
 /**  Progress of `scaffold_create`. */
@@ -15234,6 +16273,46 @@ export type SessionInfo = {
 	parent: DebugSessionId | null,
 };
 
+/**  Top-level KPI counters for the selected scope. */
+export type SessionObservabilityKpis = {
+	durationMs: number,
+	modelMs: number,
+	toolMs: number,
+	permissionWaitMs: number,
+	totalCalls: number,
+	mcpCalls: number,
+	builtinCalls: number,
+	skillUses: number,
+	memoryReads: number,
+	memoryWrites: number,
+	failures: number,
+	attachedAssets: number,
+	usedAssets: number,
+	unusedMcpSchemaTokens: number,
+	contextUsedTokens?: number | null,
+	contextMaxTokens?: number | null,
+	cost?: AgentCost | null,
+};
+
+/**  Full Level 1 observability report for one task session (or scoped turn/subagent). */
+export type SessionObservabilityReport = {
+	taskId: string,
+	taskTitle: string,
+	provider: string,
+	model?: string | null,
+	scope: ObservabilityScope,
+	kpis: SessionObservabilityKpis,
+	turns: TurnUsageSummary[],
+	subagents: SubagentUsageSummary[],
+	mcpServers: McpServerUsage[],
+	builtinTools: ToolUsageRow[],
+	skills: SkillUsageRow[],
+	memories: MemoryUsageRow[],
+	plugins: PluginUsageRow[],
+	waterfall: TraceSpan[],
+	serverVerifiedIdeMcpCalls: number,
+};
+
 /**  Active schedule attached to a specific [`crate::AgentTask`] session. */
 export type SessionSchedule = {
 	id: string,
@@ -15330,6 +16409,10 @@ export type Settings = {
 	database?: DatabaseSettings,
 	/**  Settings › Settings Sync (global only, never synced itself). */
 	settingsSync?: SettingsSyncSettings,
+	/**  Tools › Mobile Pairing: the relay servers phones pair through. */
+	mobile?: MobileSettings,
+	/**  Settings › Tools › Web Server (global only): the web IDE server's sign-in and listener. */
+	webServer?: WebServerSettings,
 	/**  Plugin settings (`[contributes.settings]`): plugin id → its values by key. */
 	plugins?: { [key in string]: { [key in string]: unknown } },
 };
@@ -15405,6 +16488,12 @@ export type SettingsSyncSettings = {
 	ui?: boolean,
 	/**  The list of installed plugins: missing ones are offered, never installed or removed. */
 	plugins?: boolean,
+};
+
+export type SettingsWarning = {
+	file: IpcPath,
+	scope: SettingsScope,
+	invalid: InvalidSetting[],
 };
 
 export type SettingsWindowInit = {
@@ -15502,6 +16591,24 @@ export type SkillScanWarning = {
 };
 
 export type SkillScanWarningKind = "hiddenUnicode" | "outOfRootSymlink" | "executableScript" | "allowedToolsShell";
+
+/**  How a skill invocation was detected. */
+export type SkillTriggerKind = "skillTool" | "slashCommand" | "skillFileRead";
+
+/**  Aggregated usage for one skill in the session. */
+export type SkillUsageRow = {
+	name: string,
+	source: AgentSkillSource,
+	mode: AgentSkillMode,
+	path?: IpcPath | null,
+	state: AssetUsageState,
+	invocations: number,
+	triggers: SkillTriggerKind[],
+	turnsUsed: number[],
+	plugin?: AgentPluginRef | null,
+	confidence: AttributionConfidence,
+	estTokens: number,
+};
 
 export type SkipReason = 
 /**  A configuration with this name already exists. */
@@ -15748,6 +16855,8 @@ export type SshConfiguration = {
 	keyFile?: string,
 	/**  Keep the password / key passphrase in the saved passwords. */
 	saveSecret?: boolean,
+	/**  Folder a new SSH session's shell starts in; empty: the home directory. `~/` is the home directory. */
+	startDirectory?: string,
 };
 
 /**  Tools › SSH Configurations. */
@@ -15782,6 +16891,8 @@ export type StackFrame = {
 	missingSource?: string | null,
 	/**  The module (DLL file name) of a frame missing its symbols or shown decompiled. */
 	module?: string | null,
+	/**  The adapter supplied this file through DAP `source`. Open it read-only. */
+	adapterSource?: boolean,
 	/**  `path` is C# ILSpy decompiled from `module` (a read-only cache file). */
 	decompiled?: boolean,
 };
@@ -16002,6 +17113,17 @@ export type StubLink = {
 	extent: Range,
 	/**  The counterpart's identifier in `PythonStubLinks::counterpart`. */
 	target: Range,
+};
+
+/**  Subagent summary in the scope selector. */
+export type SubagentUsageSummary = {
+	id: string,
+	title: string,
+	status: AgentSubagentStatus,
+	toolCalls: number,
+	failures: number,
+	durationMs: number,
+	turnIndex: number,
 };
 
 export type SubmoduleRollbackSource = "head" | "index";
@@ -16393,6 +17515,8 @@ export type SyncProgress = {
 	message: string,
 	/**  0..1, or `None` when indeterminate. */
 	fraction: number | null,
+	/**  One line of the build tool's output; `message` and `fraction` then carry nothing. */
+	line: string | null,
 };
 
 export type SyncStatus = "localOnly" | "remoteOnly" | "localNewer" | "remoteNewer" | 
@@ -16567,6 +17691,8 @@ export type TerminalOptions = {
 	rows: number,
 	/**  Make zsh / bash / fish report their working directory (OSC 7) at every prompt. */
 	shellIntegration?: boolean,
+	/**  Only interactive project shells opt into the selected local SDKs. */
+	useProjectSdks?: boolean,
 };
 
 /**  Live terminal session state for reattaching across window reconnects. */
@@ -16597,6 +17723,7 @@ export type TerminalSettings = {
 	 *  `always`, or `off`.
 	 */
 	appTitleAsTabName?: string,
+	keepSshTabName?: boolean,
 	audibleBell?: boolean,
 	closeOnExit?: boolean,
 	mouseReporting?: boolean,
@@ -16608,6 +17735,7 @@ export type TerminalSettings = {
 	rightClickPaste?: boolean,
 	overrideIdeShortcuts?: boolean,
 	shellIntegration?: boolean,
+	useProjectSdks?: boolean,
 	highlightHyperlinks?: boolean,
 	/**  Highlights typed commands the IDE recognises; Run Highlighted Command runs them with it. */
 	runCommandsUsingIde?: boolean,
@@ -16691,7 +17819,7 @@ export type TextAttributesOverride = {
 	background?: string | null,
 	bold?: boolean | null,
 	italic?: boolean | null,
-	/**  `underline` | `wave` | `strikeout` | `none`. */
+	/**  `underline` | `boldUnderline` | `boldDotted` | `wave` | `strikeout` | `none`. */
 	effect?: string | null,
 	effectColor?: string | null,
 	/**  IDEA's `ERROR_STRIPE_COLOR`: the diff overview-lane marker of a change type. */
@@ -16714,12 +17842,41 @@ export type TextEdit = {
 	new_text: string,
 };
 
-/**  `{"id", "name", "kind", "tokens": {"--bg-app": "#002b36", ...}}`. */
+/**  A theme's background image; a value left out keeps the IDE's default. */
+export type ThemeBackgroundImage = {
+	/**  Relative to the package in the theme file; the resolved absolute path once loaded. */
+	path: string,
+	/**  Percent, 0–100. */
+	opacity?: number | null,
+	/**  `scale` | `plain` | `tile`. */
+	fill?: string | null,
+	/**  `center`, `top-left`, `top`, `top-right`, `left`, `right`, `bottom-left`, `bottom`, `bottom-right`. */
+	anchor?: string | null,
+};
+
+/**  `{"id", "name", "kind", "tokens": {"--bg-app": "#002b36", ...}, "glass"?: {...}, "backgroundImage"?: {...}}`. */
 export type ThemeDef = {
 	id: string,
 	name: string,
 	kind: ThemeKind,
 	tokens: { [key in string]: string },
+	/**  Appearance › Glass while the theme is selected and the user keeps the theme's glass. */
+	glass?: ThemeGlass | null,
+	/**  An image of the package shown while the theme is selected and the user has none of their own. */
+	backgroundImage?: ThemeBackgroundImage | null,
+};
+
+/**  A theme's glass defaults; a value left out keeps the IDE's default. */
+export type ThemeGlass = {
+	enabled?: boolean,
+	/**  Percent, 0–100 (100 is opaque). */
+	uiSolidity?: number | null,
+	/**  Percent, 0–100 (100 is opaque). */
+	popupSolidity?: number | null,
+	/**  Pixels, 0–40. */
+	blur?: number | null,
+	/**  Percent, 100–300. */
+	saturation?: number | null,
 };
 
 export type ThemeKind = "dark" | "light";
@@ -16812,6 +17969,27 @@ export type ToolDownloadSettings = {
 	configuredRegistriesOnly?: boolean,
 	/**  The managed Vue Language Server release. Empty selects it from the project's Vue dependency. */
 	vueLanguageServerVersion?: string,
+	/**
+	 *  System Settings › Updates: look for newer versions of the language servers and debuggers
+	 *  the IDE installed, once a day.
+	 */
+	autoCheckUpdates?: boolean,
+	/**  Download release archives for installation at the next startup. npm updates stay manual. */
+	autoDownloadUpdates?: boolean,
+};
+
+export type ToolHotspot = {
+	key: string,
+	displayName: string,
+	category: AgentToolCategory,
+	server?: string | null,
+	calls: number,
+	failures: number,
+	failRate: number | null,
+	avgMs: number,
+	p95Ms: number,
+	avgWaitMs: number,
+	plugin?: AgentPluginRef | null,
 };
 
 /**  UI-facing state of one tool. */
@@ -16883,6 +18061,27 @@ export type ToolUpdate = {
 	latest: string,
 };
 
+/**  Aggregated statistics for a single tool (MCP or built-in). */
+export type ToolUsageRow = {
+	name: string,
+	displayName: string,
+	category: AgentToolCategory,
+	server?: string | null,
+	state: AssetUsageState,
+	calls: number,
+	failures: number,
+	totalMs: number,
+	avgMs: number,
+	p95Ms: number,
+	permissionWaitMs: number,
+	outputBytes: number,
+	plugin?: AgentPluginRef | null,
+	confidence: AttributionConfidence,
+	firstEntryIndex?: number | null,
+	turnsUsed: number[],
+	lastError?: string | null,
+};
+
 /**
  *  Build, Execution, Deployment › Toolchains (IDE-wide, as in CLion). Empty fields are
  *  detected from the toolchain installation when it has them, else from `PATH`.
@@ -16900,6 +18099,11 @@ export type Toolchain = {
 	cCompiler?: string,
 	cxxCompiler?: string,
 	debugger?: string,
+	/**
+	 *  A script (`.sh`, or `.bat` / `.cmd` on Windows) run before the toolchain's tools; the
+	 *  variables it sets reach CMake, the build, and the programs it runs. Empty = none.
+	 */
+	environmentFile?: string,
 };
 
 export type ToolchainKind = 
@@ -16942,6 +18146,29 @@ export type TraceRecordView = {
 	value: JvmValue,
 };
 
+/**  One bar in the Turn Trace Waterfall. */
+export type TraceSpan = {
+	id: string,
+	label: string,
+	kind: TraceSpanKind,
+	turnIndex: number,
+	offsetMs: number,
+	durationMs: number,
+	waitMs: number,
+	status: AgentToolStatus,
+	entryIndex?: number | null,
+	subagentId?: string | null,
+	depth: number,
+	error?: string | null,
+	mcpServer?: string | null,
+	/**  Canonical tool identifier for OpenTelemetry `gen_ai.tool.name` (e.g. `check_files`, `Read`, `verify`). */
+	toolName?: string | null,
+	pluginName?: string | null,
+};
+
+/**  Span kind in the chronological Turn Trace Waterfall. */
+export type TraceSpanKind = "model" | "tool" | "mcp" | "skill" | "memory" | "subagent";
+
 export type TraceUnavailable = 
 /**  Not a java-debug session, or no JDT LS bundle behind it. */
 { kind: "noBackend" } | { kind: "notSuspended" } | { kind: "notAtChainStart"; detail: string } | 
@@ -16981,6 +18208,27 @@ export type TrustStatus = {
 
 /**  tsserver's log verbosity, as vtsls' `typescript.tsserver.log` spells it. */
 export type TsServerLog = "off" | "terse" | "normal" | "requestTime" | "verbose";
+
+/**  Per-turn rollup shown in the scope selector and turn summaries. */
+export type TurnUsageSummary = {
+	turnIndex: number,
+	promptPreview: string,
+	startedMs?: number | null,
+	endedMs?: number | null,
+	durationMs: number,
+	modelMs: number,
+	toolMs: number,
+	permissionWaitMs: number,
+	tokens?: AgentTokens | null,
+	toolCalls: number,
+	mcpCalls: number,
+	skillUses: number,
+	memoryOps: number,
+	failures: number,
+	subagentCount: number,
+	addedLines: number,
+	removedLines: number,
+};
 
 /**  What sets a `Class` symbol apart for its icon; the kind stays `Class`, so nothing that treats classes alike changes. */
 export type TypeFlavor = "object" | "annotation" | "abstract";
@@ -17050,9 +18298,43 @@ export type UnfetchedBranch = {
 	advertisedCommit: string,
 };
 
+export type UnityAssembly = {
+	name: string,
+	rootNamespace: string | null,
+	path: string,
+	guid: string | null,
+	references: UnityAssemblyReference[],
+	includePlatforms: string[],
+	excludePlatforms: string[],
+	autoReferenced: boolean,
+};
+
+/**  A `.asmref` file, which places its folder's scripts in the assembly it references. */
+export type UnityAssemblyRef = {
+	path: string,
+	guid: string | null,
+	reference: UnityAssemblyReference,
+};
+
+export type UnityAssemblyReference = {
+	/**  The value as written in the `.asmdef` or `.asmref`: a name or `GUID:<32 hex>`. */
+	reference: string,
+	kind: UnityReferenceKind,
+	/**  Whether a matching `.asmdef` or `.asmref` was found in the project. */
+	resolved: boolean,
+	/**  Root-relative path of the resolved file, with `/` separators. */
+	path: string | null,
+	/**  Assembly name of the resolved target (through a `.asmref`, its referenced assembly). */
+	assembly: string | null,
+	/**  GUID from the resolved file's `.meta`, when it has one. */
+	guid: string | null,
+};
+
 export type UnityCommand = 
 /**  Imports changed files, whatever Unity's Auto Refresh preference says. */
 "refresh" | "play" | "stop" | "pause" | "unpause" | "step";
+
+export type UnityDiagnostic = { kind: "missingMeta"; path: string } | { kind: "invalidMeta"; path: string; message: string } | { kind: "invalidDefinition"; path: string; message: string } | { kind: "unresolvedReference"; path: string; reference: string } | { kind: "duplicateAssemblyName"; name: string; paths: string[] };
 
 /**  The connection to the Unity Editor that has the project open (its OpenIDEA package answers). */
 export type UnityEditorState = 
@@ -17073,12 +18355,55 @@ export type UnityPackage =
 /**  The manifest is missing or invalid. */
 "unreadable";
 
+export type UnityPackageSource = 
+/**  `Packages/packages-lock.json`, the resolved dependency graph Unity wrote. */
+"lockfile" | 
+/**  `Packages/manifest.json`, used when the lock file is absent or unreadable. */
+"manifest";
+
+/**  The running Unity Editor's com.unity.pipeline service for the project. */
+export type UnityPipelineState = 
+/**  No pipeline service answers for this project. */
+{ kind: "notConnected" } | 
+/**  The service answered before and is restarting or reloading the domain. */
+{ kind: "reconnecting" } | { kind: "connected"; playMode: UnityPlayMode; compiling: boolean; 
+/**  Unity is reloading the editor domain after compiling or entering Play mode. */
+domainReload: boolean };
+
+/**  Unity Editor play mode, as the pipeline service reports it. */
+export type UnityPlayMode = "stopped" | "playing" | "paused";
+
 export type UnityProjectInfo = {
 	editorVersion: string | null,
 	/**  File names relative to the Unity root, in stable order. */
 	solutions: string[],
 	projects: string[],
 	package: UnityPackage,
+};
+
+export type UnityProjectModel = {
+	editorVersion: string | null,
+	packageSource: UnityPackageSource | null,
+	packages: UnityResolvedPackage[],
+	assemblies: UnityAssembly[],
+	asmrefs: UnityAssemblyRef[],
+	diagnostics: UnityDiagnostic[],
+};
+
+/**  The outcome of a Recompile Scripts command sent through the pipeline service. */
+export type UnityRecompileResult = { kind: "completed" } | { kind: "upToDate" } | { kind: "failed"; 
+/**  Number of compiler errors Unity reported. */
+errors: number };
+
+export type UnityReferenceKind = "guid" | "name";
+
+export type UnityResolvedPackage = {
+	name: string,
+	version: string,
+	/**  Lock-file source (`registry`, `git`, `embedded`, `builtin`, ...), when known. */
+	source: string | null,
+	/**  Lock-file dependency depth, when known. */
+	depth: number | null,
 };
 
 export type UnitySettings = {
@@ -17103,6 +18428,19 @@ export type UnrealProjectInfo = {
 	 *  only reason such a project offers no run configuration at all.
 	 */
 	engine: UnrealEngine | null,
+};
+
+/**  A file waiting for `p4 resolve`. */
+export type UnresolvedFile = {
+	path: IpcPath,
+	relPath: string,
+	/**  `content`, `filetype`, `move`, `delete`, `branch`… */
+	resolveType: string,
+	/**  The depot file the other side comes from and its revision. */
+	fromFile: string,
+	fromRev: number | null,
+	baseFile: string | null,
+	baseRev: number | null,
 };
 
 /**  A requirement the project's interpreter does not satisfy. */
@@ -17448,6 +18786,31 @@ export type WebReferenceKind =
 /**  `var(--name)`: the custom property's declarations. */
 "cssVariable";
 
+export type WebServerSettings = {
+	/**  Sign-in username; `user` when empty. */
+	username?: string,
+	/**
+	 *  Sign-in password. Empty turns password sign-in off: only the access token
+	 *  (`?token=` links, the Bearer header) gets in.
+	 */
+	password?: string,
+	/**  Fixed access token. Empty means a new random token for every start. */
+	token?: string,
+	/**  Listen port; [`Self::DEFAULT_PORT`] when unset. */
+	port?: number | null,
+	/**  Bind address; [`Self::DEFAULT_HOST`] when unset. */
+	host?: string | null,
+};
+
+/**  Whether the web server the desktop app started runs, and where it listens. */
+export type WebServerStatus = {
+	running: boolean,
+	/**  Browser URL of the running server (without the access token). */
+	url: string | null,
+	/**  The last start failure. */
+	error: string | null,
+};
+
 /**  A plugin-owned web editor tab (`views.open-web-tab`, API 1.23). */
 export type WebTab = {
 	tabId: string,
@@ -17469,6 +18832,7 @@ export type WebTabPatch = {
 	iconData: string | null,
 	params: string | null,
 	badge: TabBadge | null,
+	badgeText?: string | null,
 	badgeTooltip: string | null,
 };
 
@@ -17516,7 +18880,7 @@ export type WindowTab = {
 };
 
 /**  A workbench event delivered to plugins. */
-export type WorkbenchEvent = { kind: "documentChanged"; value: DocumentChanged } | { kind: "websocketReady"; value: WebsocketReady } | { kind: "runStarted"; value: RunStarted } | { kind: "runOutput"; value: RunOutputEvent } | { kind: "runExited"; value: RunExited } | { kind: "terminalExited"; value: TerminalExited } | { kind: "contentTabAction"; value: ContentTabAction } | { kind: "fileClosed"; value: string } | { kind: "settingsChanged"; value: string[] } | 
+export type WorkbenchEvent = { kind: "documentChanged"; value: DocumentChanged } | { kind: "websocketReady"; value: WebsocketReady } | { kind: "runStarted"; value: RunStarted } | { kind: "runOutput"; value: RunOutputEvent } | { kind: "runExited"; value: RunExited } | { kind: "terminalExited"; value: TerminalExited } | { kind: "contentTabAction"; value: ContentTabAction } | { kind: "diffReviewAction"; value: DiffReviewEvent } | { kind: "fileClosed"; value: string } | { kind: "settingsChanged"; value: string[] } | 
 /**  Ids of extension points the receiving plugin declares whose contributions changed. */
 { kind: "extensionsChanged"; value: string[] } | { kind: "inputModeChanged"; value: InputMode } | { kind: "fileOpened"; value: string } | { kind: "fileSaved"; value: string } | { kind: "filesChanged"; value: FilesChanged } | { kind: "editorFocused"; value?: string | null } | { kind: "caretMoved"; value: CaretMoved } | { kind: "actionPerformed"; value: ActionPerformed } | { kind: "vcsChanged"; value: string } | 
 /**  Problems of the window's files changed; plugins re-read `problems`. */
@@ -17536,7 +18900,9 @@ export type WorkbenchEvent = { kind: "documentChanged"; value: DocumentChanged }
 	ok: boolean,
 } } | 
 /**  A Java debug session redefined classes through HotSwap (API 1.23). */
-{ kind: "javaClassesRedefined"; value: JavaClassesRedefined } | { kind: "scheduled" } | 
+{ kind: "javaClassesRedefined"; value: JavaClassesRedefined } | 
+/**  An agent provider's cached usage limits changed or were cleared (API 1.24). */
+{ kind: "agentLimitsChanged"; value: AgentLimitsChangedEvent } | { kind: "scheduled" } | 
 /**  A timer this plugin set with `events.schedule` fired (API 1.21): its id. */
 { kind: "timer"; value: string };
 
@@ -17553,6 +18919,16 @@ export type Workspace = {
 	name: string,
 	projects: string[],
 };
+
+/**  How New Workspace… ended. */
+export type WorkspaceCreated = 
+/**
+ *  `workspace` is already stored there and was left as it is. `open`: a window has it, so it
+ *  cannot be replaced.
+ */
+{ root: IpcPath; workspace: Workspace; open: boolean } | 
+/**  Keep the path result understood by older remote clients and returned by older hosts. */
+IpcPath;
 
 /**  Edits to many files, applied atomically from the user's point of view. */
 export type WorkspaceEdit = {
@@ -17577,12 +18953,55 @@ export type WorkspaceMember = {
 	name: string | null,
 };
 
+export type WorkspaceObservabilityFilter = {
+	range: WorkspaceTimeRange,
+	kind: WorkspaceTaskKindFilter,
+	deadWeightMinSessions?: number | null,
+};
+
+export type WorkspaceObservabilityReport = {
+	range: WorkspaceTimeRange,
+	kind: WorkspaceTaskKindFilter,
+	totalTasks: number,
+	interactiveTasks: number,
+	swarmTasks: number,
+	automationTasks: number,
+	totalTurns: number,
+	totalCalls: number,
+	ideMcpCalls: number,
+	extMcpCalls: number,
+	builtinCalls: number,
+	totalFailures: number,
+	errorRate: number | null,
+	reclaimableSchemaTokens: number,
+	deadWeight: DeadWeightAsset[],
+	hotspots: ToolHotspot[],
+	plugins: WorkspacePluginImpact[],
+	otlpConfigured: boolean,
+};
+
+export type WorkspacePluginImpact = {
+	id: string,
+	name: string,
+	ecosystem: AgentPluginEcosystem,
+	tasksUsed: number,
+	totalTasks: number,
+	totalCalls: number,
+	errors: number,
+	avgLatencyMs: number,
+	activitySharePct: number | null,
+};
+
 export type WorkspaceSymbol = {
 	name: string,
 	kind: SymbolKind,
 	container: string | null,
 	location: Location,
 };
+
+export type WorkspaceTaskKindFilter = "all" | "interactive" | "swarm" | "automation";
+
+export type WorkspaceTimeRange = "days7" | "days30" | "all";
 
 export type Worktree = {
 	path: IpcPath,

@@ -162,6 +162,10 @@ function History({
     [page.commits, needle],
   );
   const visibleSelected = visible.some((c) => c.id === selected) ? selected : (visible[0]?.id ?? null);
+  useEffect(() => {
+    if (visibleSelected)
+      list.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [needle, visibleSelected]);
   const graph = useMemo(() => {
     const commits = visible.map((c) => ({
       ...c,
@@ -294,7 +298,6 @@ function History({
                 if (c) {
                   e.preventDefault();
                   select(c.id);
-                  document.getElementById(`jj-${c.id}`)?.scrollIntoView?.({ block: "nearest" });
                 }
               }}
             >
