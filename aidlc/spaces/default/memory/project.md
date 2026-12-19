@@ -58,11 +58,19 @@
 <!-- Format: - NEVER [behavior] (affirmed [date]) -->
 <!-- Example: - NEVER throw exceptions across service layer boundaries (affirmed 2026-05-17) -->
 
+- NEVER タグの push で起動するリリーストリガーを復活させる。 (affirmed 2026-12-19)
+
+- NEVER 生成済みの `src/bindings.ts` を手編集する。 (affirmed 2026-12-19)
+
 ## Mandated
 
 <!-- Populated by practices-discovery affirmation gate. -->
 <!-- Format: - ALWAYS [behavior] (affirmed [date]) -->
 <!-- Example: - ALWAYS use Result<T,E> for fallible operations in service layer (affirmed 2026-05-17) -->
+
+- ALWAYS フォークのリリースは `main` から対象タグを指定して手動実行する。 (affirmed 2026-12-19)
+
+- ALWAYS UI または実行時の挙動が変わるときは、動作中のアプリで確認する。 (affirmed 2026-12-19)
 
 ## Corrections
 

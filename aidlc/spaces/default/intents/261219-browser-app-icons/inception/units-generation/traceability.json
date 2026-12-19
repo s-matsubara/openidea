@@ -1,0 +1,19 @@
+{
+  "stage": "units-generation",
+  "upstream_ids": [
+    "US1.1",
+    "US1.2"
+  ],
+  "coverage": [
+    {
+      "id": "US1.1",
+      "status": "OK",
+      "target": "u1-browser-app-icons"
+    },
+    {
+      "id": "US1.2",
+      "status": "OK",
+      "target": "u1-browser-app-icons"
+    }
+  ]
+}

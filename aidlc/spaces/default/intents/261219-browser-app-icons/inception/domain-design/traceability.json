@@ -1,0 +1,19 @@
+{
+  "stage": "domain-design",
+  "upstream_ids": [
+    "US1.1",
+    "US1.2"
+  ],
+  "coverage": [
+    {
+      "id": "US1.1",
+      "status": "OK",
+      "target": "BrowserPresentation, BrowserAppIcons, BrowserRegistry"
+    },
+    {
+      "id": "US1.2",
+      "status": "OK",
+      "target": "BrowserPresentation, BrowserAppIcons, BrowserRegistry"
+    }
+  ]
+}
