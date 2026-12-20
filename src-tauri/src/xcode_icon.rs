@@ -37,11 +37,15 @@ pub fn data_url() -> Option<String> {
         if std::env::var_os("OPENIDEA_NO_XCODE_ICON").is_some() {
             return None;
         }
-        let png = render(&active_xcode()?)?;
-        use base64::Engine as _;
-        Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+        app_data_url(&active_xcode()?)
     })
     .clone()
+}
+
+pub(crate) fn app_data_url(app: &Path) -> Option<String> {
+    use base64::Engine as _;
+    let png = render(app)?;
+    Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
 }
 
 #[cfg(target_os = "macos")]

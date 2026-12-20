@@ -36,6 +36,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
   icon: IconName | (string & {});
+  renderIcon?: (size: number) => ReactNode;
   /** Accessible label and tooltip text. Defaults to the action's title. */
   title?: string;
   /** Run this action on click; supplies title + shortcut. */
@@ -54,6 +55,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
   {
     icon,
+    renderIcon,
     title,
     action,
     actionArg,
@@ -112,7 +114,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
           <Icon name="project-tab-close-hovered" size={16} className={styles.closeHovered} />
         </>
       ) : (
-        <Icon name={icon} size={glyphSize} />
+        (renderIcon?.(glyphSize) ?? <Icon name={icon} size={glyphSize} />)
       )}
     </button>
   );

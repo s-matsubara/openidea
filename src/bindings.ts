@@ -3083,6 +3083,7 @@ export const commands = {
 	/**  Create Patch › Save to file. */
 	vcsWritePatch: (path: string, patch: string, encoding: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_write_patch", { path, patch, encoding })),
 	webBrowserAdd: () => typedError<null, IdeError>(__TAURI_INVOKE("web_browser_add")),
+	webBrowserIcon: (id: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("web_browser_icon", { id })),
 	webBrowserRegistrations: () => typedError<RegisteredBrowser[], IdeError>(__TAURI_INVOKE("web_browser_registrations")),
 	webBrowserRemove: (id: string) => typedError<null, IdeError>(__TAURI_INVOKE("web_browser_remove", { id })),
 	/**  The browsers installed on this machine. */

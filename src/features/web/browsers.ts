@@ -24,12 +24,75 @@ export const isWebPagePath = (path: string) => isHtmlPath(path) || /\.(html?|xht
 /** Files a browser can show (Open In › Browser). */
 export const isWebPath = (path: string) => isWebPagePath(path) || /\.svg$/i.test(path);
 
-export const useBrowsers = create<{ list: Browser[] }>(() => ({ list: [] }));
+export const useBrowsers = create<{ list: Browser[]; icons: ReadonlyMap<string, string> }>(() => ({
+  list: [],
+  icons: new Map(),
+}));
+
+let browserLoad = 0;
+let publishedBrowserLoad = 0;
+const BROWSER_REGISTRATIONS_CHANNEL = "openidea.browser-registrations";
+
+function openRegistrationsChannel() {
+  try {
+    return typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(BROWSER_REGISTRATIONS_CHANNEL) : null;
+  } catch {
+    // The existing focus refresh also works in webviews without a usable channel.
+    return null;
+  }
+}
+
+export function watchBrowserRegistrations(): () => void {
+  window.addEventListener("focus", loadBrowsers);
+  const channel = isTauri() && !hasMachineRoute() ? openRegistrationsChannel() : null;
+  channel?.addEventListener("message", loadBrowsers);
+  return () => {
+    window.removeEventListener("focus", loadBrowsers);
+    channel?.close();
+  };
+}
+
+export function browserRegistrationsChanged() {
+  const channel = openRegistrationsChannel();
+  channel?.postMessage(null);
+  channel?.close();
+}
+
+async function loadBrowserIcon(id: string, load: number): Promise<void> {
+  let image: string | null;
+  try {
+    image = await call(commands.webBrowserIcon(id));
+  } catch {
+    image = null;
+  }
+  if (load !== publishedBrowserLoad) return;
+  const current = useBrowsers.getState().icons;
+  const next = image?.startsWith("data:image/png;base64,") ? image : undefined;
+  if (current.get(id) === next) return;
+  const icons = new Map(current);
+  if (next) icons.set(id, next);
+  else icons.delete(id);
+  useBrowsers.setState({ icons });
+}
 
 export async function loadBrowsers(): Promise<void> {
   if (!isTauri() || hasMachineRoute()) return;
+  const load = ++browserLoad;
   try {
-    useBrowsers.setState({ list: await call(commands.webBrowsers()) });
+    const list = await call(commands.webBrowsers());
+    if (load < publishedBrowserLoad) return;
+    publishedBrowserLoad = load;
+    const previousIcons = useBrowsers.getState().icons;
+    const icons = new Map<string, string>();
+    for (const { id } of list) {
+      if (!id.startsWith("custom:")) continue;
+      const image = previousIcons.get(id);
+      if (image) icons.set(id, image);
+    }
+    useBrowsers.setState({ list, icons });
+    for (const { id } of list) {
+      if (id.startsWith("custom:")) void loadBrowserIcon(id, load);
+    }
   } catch (e) {
     console.warn("web browsers", e);
   }

@@ -6,6 +6,7 @@
  * Django template tags offer the Django Template language.
  */
 import { registerActions } from "@/platform/actions";
+import { createElement } from "react";
 import { getContext } from "@/platform/context";
 import { onFileTypesChange } from "@/platform/fileTypes";
 import { onIdeEvent } from "@/platform/ipc";
@@ -34,9 +35,11 @@ import {
   togglePreview,
   useBrowsers,
   useWebPreview,
+  watchBrowserRegistrations,
 } from "./browsers";
 import { tx } from "@/platform/i18n";
 import { syncWebSettingsFromStorage } from "./settings";
+import { BrowserMenuIcon } from "./BrowserAppIcon";
 
 interface OpenArg {
   path?: string;
@@ -72,9 +75,13 @@ function browserMenu(path: string): MenuItem {
       { kind: "separator" },
       ...(html ? [{ label: "Built-in Preview", icon: "eye", run: () => void showPreview(path) }] : []),
       ...useBrowsers.getState().list.map((b): MenuItem => ({
+        id: b.id,
         label: b.name,
         verbatim: true,
         icon: browserIcon(b.id),
+        renderIcon: b.id.startsWith("custom:")
+          ? (size) => createElement(BrowserMenuIcon, { id: b.id, size })
+          : undefined,
         run: () => void openInBrowser(path, b.id),
       })),
     ],
@@ -83,9 +90,8 @@ function browserMenu(path: string): MenuItem {
 
 export function activate(): () => void {
   void loadBrowsers();
-  window.addEventListener("focus", loadBrowsers);
   const disposers = [
-    () => window.removeEventListener("focus", loadBrowsers),
+    watchBrowserRegistrations(),
     activateSettingsPages(),
     syncWebSettingsFromStorage(),
     registerOverlay({ id: "web.fileApiConfirm", component: FileApiConfirmHost }),

@@ -57,3 +57,7 @@
   font-size: var(--fs-code);
   word-break: break-all;
 }
+.browserAppIcon {
+  object-fit: contain;
+  flex: none;
+}

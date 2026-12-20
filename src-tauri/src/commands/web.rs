@@ -18,6 +18,14 @@ pub async fn web_browsers(state: State<'_, AppState>) -> IdeResult<Vec<Browser>>
     blocking(move || registry.installed()).await
 }
 
+#[desktop_command(trust = always)]
+#[tauri::command]
+#[specta::specta]
+pub async fn web_browser_icon(state: State<'_, AppState>, id: String) -> IdeResult<Option<String>> {
+    let registry = BrowserRegistry::new(&state.data_dir);
+    blocking(move || Ok(crate::browser_app_icons::data_url(&registry, &id))).await
+}
+
 /// Answers an `IdeEvent::FileApiConfirm` prompt (`allowed`: true to open, false to cancel).
 #[desktop_command(trust = always)]
 #[tauri::command]
@@ -84,6 +92,7 @@ pub async fn web_browser_remove(state: State<'_, AppState>, id: String) -> IdeRe
 
 ide_command::desktop_domain!(
     web_browsers,
+    web_browser_icon,
     web_browser_registrations,
     web_browser_add,
     web_browser_remove,

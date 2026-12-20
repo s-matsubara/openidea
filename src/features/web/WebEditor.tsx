@@ -13,6 +13,7 @@ import { browserIcon, isWebResource, openInBrowser, useBrowsers, useWebPreview, 
 import { useWebSettings } from "./settings";
 import styles from "./Web.module.css";
 import { tx } from "@/platform/i18n";
+import { BrowserAppIcon } from "./BrowserAppIcon";
 
 const RELOAD_DELAY = 250;
 
@@ -20,6 +21,7 @@ export function WebEditor({ path, tabId, children }: { path: string; tabId: stri
   const preview = useWebPreview((s) => !!s[tabId]);
   const showBrowserPopup = useWebSettings((s) => s.showBrowserPopup);
   const browsers = useBrowsers((s) => s.list);
+  const icons = useBrowsers((s) => s.icons);
   const ref = useRef<HTMLDivElement>(null);
   const editorPane = (
     <div ref={ref} className={styles.editor}>
@@ -40,6 +42,7 @@ export function WebEditor({ path, tabId, children }: { path: string; tabId: stri
               <IconButton
                 key={b.id}
                 icon={browserIcon(b.id)}
+                renderIcon={(size) => <BrowserAppIcon id={b.id} image={icons.get(b.id)} size={size} />}
                 size="small"
                 iconSize={16}
                 title={b.name}

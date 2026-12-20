@@ -4,7 +4,7 @@ import { hasMachineRoute } from "@/platform/tauriCore";
 import { usePlatform } from "@/platform/platformInfo";
 import { Button, T } from "@/ui";
 import { formatMessage, tx } from "@/platform/i18n";
-import { loadBrowsers, useBrowsers } from "./browsers";
+import { browserRegistrationsChanged, loadBrowsers, useBrowsers } from "./browsers";
 import styles from "./BrowserSettings.module.css";
 
 export function BrowserSettings() {
@@ -38,6 +38,7 @@ export function BrowserSettings() {
     setError("");
     try {
       await operation();
+      browserRegistrationsChanged();
       await reload();
     } catch (e) {
       setError(String(e));

@@ -35,6 +35,7 @@ mod remote_iroh;
 mod remote_wsl;
 mod system_notifications;
 
+mod browser_app_icons;
 mod state;
 mod theme_frame;
 #[cfg(target_os = "macos")]

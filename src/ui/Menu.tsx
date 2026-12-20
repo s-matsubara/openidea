@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import clsx from "clsx";
 import { create } from "zustand";
@@ -57,6 +58,7 @@ export type MenuItem =
       /** Keep the end of a long label visible when the menu has to truncate it. */
       preserveLabelEnd?: boolean;
       icon?: IconName | (string & {});
+      renderIcon?: (size: number) => ReactNode;
       shortcut?: string;
       disabled?: boolean;
       checked?: boolean;
@@ -89,6 +91,7 @@ interface Resolved {
   label: string;
   preserveLabelEnd?: boolean;
   icon?: string;
+  renderIcon?: (size: number) => ReactNode;
   shortcut?: string;
   disabled?: boolean;
   checked?: boolean;
@@ -475,7 +478,11 @@ export function MenuList({
               )}
               {iconColumn && (
                 <span className={styles.icon} data-menu-icon={!r.checked && r.icon ? "" : undefined}>
-                  {r.checked ? <Icon name="check" size={13} /> : r.icon ? <Icon name={r.icon} size={14} /> : null}
+                  {r.checked ? (
+                    <Icon name="check" size={13} />
+                  ) : (
+                    (r.renderIcon?.(14) ?? (r.icon ? <Icon name={r.icon} size={14} /> : null))
+                  )}
                 </span>
               )}
               <span className={clsx(styles.label, split > 0 && styles.splitLabel)} title={r.hint ? undefined : r.label}>
