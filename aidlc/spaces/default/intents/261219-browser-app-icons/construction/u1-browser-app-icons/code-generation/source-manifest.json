@@ -1,0 +1,55 @@
+{
+  "stage": "code-generation",
+  "unit": "u1-browser-app-icons",
+  "version": 1,
+  "writes": [
+    {
+      "path": "src/features/web/BrowserAppIcon.tsx"
+    },
+    {
+      "path": "src/features/web/BrowserSettings.tsx"
+    },
+    {
+      "path": "src/features/web/Web.module.css"
+    },
+    {
+      "path": "src/features/web/WebEditor.tsx"
+    },
+    {
+      "path": "src/features/web/browserLaunch.test.tsx"
+    },
+    {
+      "path": "src/features/web/browsers.ts"
+    },
+    {
+      "path": "src/features/web/index.ts"
+    },
+    {
+      "path": "src/ui/Button.tsx"
+    },
+    {
+      "path": "src/ui/Menu.tsx"
+    },
+    {
+      "path": "src-tauri/src/browser_app_icons.rs"
+    },
+    {
+      "path": "src-tauri/src/commands/web.rs"
+    },
+    {
+      "path": "src-tauri/src/lib.rs"
+    },
+    {
+      "path": "src-tauri/src/xcode_icon.rs"
+    },
+    {
+      "path": "src-tauri/tests/export_bindings.rs"
+    },
+    {
+      "path": "src-tauri/tests/commands.snap"
+    },
+    {
+      "path": "src/bindings.ts"
+    }
+  ]
+}
