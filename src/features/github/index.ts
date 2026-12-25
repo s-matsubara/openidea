@@ -9,6 +9,7 @@
  * and `.refresh` are the Git › GitHub menu's.
  */
 import "./ui/palette.css";
+import { needsRemoteDiff } from "./data/repository";
 import { ISSUE_KIND, issueData } from "./issues/input";
 import { registerActions, type Action } from "@/platform/actions";
 import { setContext } from "@/platform/context";
@@ -134,6 +135,7 @@ function actions(): ActionSpec[] {
     },
     {
       id: "github.checkoutPullRequest",
+      enabled: () => !needsRemoteDiff(),
       title: "Checkout Pull Request…",
       description: "Checks out the selected pull request, a number given as argument, or asks for one.",
       category: "GitHub",
@@ -298,6 +300,7 @@ function actions(): ActionSpec[] {
     {
       // Github.PullRequest.CheckoutBranch
       id: "github.pullRequest.checkoutBranch",
+      enabled: () => !needsRemoteDiff(),
       title: "Checkout Branch",
       description: "Fetch and checkout the pull request branch",
       category: "GitHub",
@@ -307,6 +310,7 @@ function actions(): ActionSpec[] {
     {
       // Github.PullRequest.OpenInWorktree
       id: "github.pullRequest.openInWorktree",
+      enabled: () => !needsRemoteDiff(),
       title: "Open in Worktree",
       description: "Fetch and open the pull request branch in a Git worktree",
       category: "GitHub",
@@ -315,6 +319,7 @@ function actions(): ActionSpec[] {
     {
       // GitHub.Timeline.DeleteMergedBranch
       id: "github.pullRequest.deleteMergedBranch",
+      enabled: () => !needsRemoteDiff(),
       title: "Delete Branch",
       description: "Delete the merged branch on GitHub",
       category: "GitHub",

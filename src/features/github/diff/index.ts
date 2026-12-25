@@ -82,7 +82,13 @@ export function activateReviewDiff(): () => void {
     useGhRepository.subscribe((s, prev) => {
       const a = s.connection?.coordinates;
       const b = prev.connection?.coordinates;
-      if (a?.owner !== b?.owner || a?.name !== b?.name) clearNewComments();
+      if (
+        a?.owner !== b?.owner ||
+        a?.name !== b?.name ||
+        a?.host !== b?.host ||
+        s.connection?.root !== prev.connection?.root
+      )
+        clearNewComments();
     }),
   ];
   return () => disposers.reverse().forEach((d) => d());

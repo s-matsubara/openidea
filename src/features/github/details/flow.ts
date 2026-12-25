@@ -15,7 +15,8 @@ import { notifications } from "@/workbench/contributions";
 import { errorMessage } from "../api/client";
 import type { GHCommitFile, GHPullRequest, GHPullRequestRequestedReviewer } from "../api/types";
 import { mergeCommitMessage, splitCommitMessage, type ReviewerWithState } from "../data/model";
-import { checkoutPullRequest, fileDiffData, prepareDiff } from "../data/local";
+import { needsRemoteDiff } from "../data/repository";
+import { openRemoteDiff, checkoutPullRequest, fileDiffData, prepareDiff } from "../data/local";
 import * as ops from "../data/operations";
 import { loadPullRequestData } from "../data/pullRequest";
 import { connectedRoot } from "../data/repository";
@@ -153,6 +154,7 @@ export async function isInCurrentHistory(oid: string): Promise<boolean> {
 /** Opens a file of commit `sha` (its parent ↔ it) in the diff viewer. */
 export async function openCommitFileDiff(number: number, sha: string, file: GHCommitFile) {
   const pr = await loadPullRequestData(number, "details");
+  if (needsRemoteDiff()) return openRemoteDiff(pr, file, sha);
   const revs = await prepareDiff(pr);
   if (!revs) return;
   const data: DiffData = fileDiffData(pr, file, { ...revs, base: `${sha}^`, head: sha, files: [] });

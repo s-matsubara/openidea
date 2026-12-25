@@ -16,7 +16,7 @@ import type { GHPullRequest } from "../api/types";
 import { openInBrowser } from "../data/local";
 import { addIssueComment, deleteMergedBranch, toggleReaction, updateDetails } from "../data/operations";
 import { loadTimelinePage, usePullRequestData, usePullRequestTimeline } from "../data/pullRequest";
-import { currentUserHasPermission, sameRepository, useGhRepository } from "../data/repository";
+import { needsRemoteDiff, currentUserHasPermission, sameRepository, useGhRepository } from "../data/repository";
 import { timelineData, type TimelineInputData } from "../toolwindow/timelineInput";
 import { BranchChip } from "../ui/chips";
 import { Placeholder } from "../ui/Placeholder";
@@ -40,6 +40,7 @@ const NEAR_END_PX = 400;
 function Timeline({ data }: { data: TimelineInputData }) {
   const t = useTx();
   const n = data.number;
+  const connection = useGhRepository((s) => s.connection);
   const details = usePullRequestData(n, "details");
   const threads = usePullRequestData(n, "threads");
   const timeline = usePullRequestTimeline(n);
@@ -131,7 +132,7 @@ function Timeline({ data }: { data: TimelineInputData }) {
               submitLabel="Comment"
               submitHint={tx`${submitShortcut()} to comment`}
               clearOnSubmit
-              onSubmit={(text) => addIssueComment(n, text)}
+              onSubmit={(text) => addIssueComment(n, text, connection)}
             />
           </div>
         )}
@@ -177,6 +178,8 @@ function MergedBanner({ pr }: { pr: GHPullRequest }) {
                 <button
                   type="button"
                   className={styles.link}
+                  disabled={needsRemoteDiff()}
+                  title={needsRemoteDiff() ? t("This action requires a local Git checkout.") : undefined}
                   onClick={() => void deleteMergedBranch(pr.number, ref!.id)}
                 >
                   {t("delete")}

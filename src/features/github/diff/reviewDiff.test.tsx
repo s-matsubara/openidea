@@ -30,7 +30,8 @@ import type {
   GHRepository,
   GHUser,
 } from "../api/types";
-import { PULL_REQUEST_DIFF } from "../data/local";
+import { createReview } from "../data/operations";
+import { remoteFileDiff, PULL_REQUEST_DIFF } from "../data/local";
 import { clearPullRequests, setPullRequestData } from "../data/pullRequest";
 import { useGhRepository } from "../data/repository";
 import { activateReviewDiff } from ".";
@@ -403,4 +404,58 @@ describe("viewed state", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(calls(/markFileAsViewed/)).toEqual([]);
   });
+});
+
+describe("remote jj diffs", () => {
+  const pr = { number: N, baseRefName: "main", headRefName: "topic", baseRefOid: "base", headRefOid: "head" };
+  it.each(["added", "removed", "renamed"] as const)("loads the required sides for %s", async (status) => {
+    ghApi.mockImplementation(({ endpoint }) =>
+      Promise.resolve({
+        status: "ok",
+        data: JSON.stringify(
+          endpoint.includes("compare/")
+            ? { merge_base_commit: { sha: "ancestor" } }
+            : { encoding: "base64", content: btoa(endpoint) },
+        ),
+      }),
+    );
+
+    const data = await remoteFileDiff(pr, { ...file, status, filename: "new", previousFilename: "old" });
+    expect(data.left).toMatchObject({
+      type: "text",
+      text: status === "added" ? "" : "repos/o/r/contents/old?ref=ancestor",
+    });
+    expect(data.right).toMatchObject({
+      type: "text",
+      text: status === "removed" ? "" : "repos/o/r/contents/new?ref=head",
+    });
+  });
+  it("rejects missing comparison data", async () => {
+    ghApi.mockResolvedValue({ status: "ok", data: "{}" });
+    await expect(remoteFileDiff(pr, file)).rejects.toThrow();
+  });
+  it("rejects a delayed response after switching repositories", async () => {
+    ghApi.mockImplementation(() => {
+      useGhRepository.setState({ connection: null });
+      return Promise.resolve({ status: "ok", data: '{"merge_base_commit":{"sha":"ancestor"}}' });
+    });
+    await expect(remoteFileDiff(pr, file)).rejects.toThrow();
+    expect(ghApi).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("does not submit a pending comment after switching repositories", async () => {
+  const result = createReview(N, { event: "COMMENT", body: "test" });
+  useGhRepository.setState({ connection: null });
+  await expect(result).rejects.toThrow();
+  expect(calls(/addPullRequestReview/)).toHaveLength(0);
+});
+
+it("removes review actions and threads when a different repository has the same PR number", async () => {
+  view();
+  await waitFor(() => expect(inlay("T1")).not.toBeNull());
+  const previous = useGhRepository.getState().connection!;
+  act(() => useGhRepository.setState({ connection: { ...previous, coordinates: { owner: "other", name: "repo" } } }));
+  await waitFor(() => expect(inlay("T1")).toBeNull());
+  expect(screen.queryByRole("button", { name: /Submit Review/ })).toBeNull();
 });

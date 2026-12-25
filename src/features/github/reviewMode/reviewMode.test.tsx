@@ -76,6 +76,7 @@ import type {
 import { clearNewComments, useNewComments } from "../diff/newComments";
 import { parsePatch } from "../diff/model";
 import { clearPullRequests, setPullRequestData } from "../data/pullRequest";
+import { checkoutPullRequest, openInWorktree } from "../data/local";
 import { refreshConnection, resetConnection, useGhRepository } from "../data/repository";
 import { activeReviewEditor, reviewModeEditorExtension } from "./editor";
 import {
@@ -826,4 +827,17 @@ describe("review in the editor", () => {
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(5);
     expect(await editor.gotoComment(1)).toBe(false);
   });
+});
+
+it("blocks checkout and worktree creation on standalone jj", async () => {
+  const repository = await import("../data/repository");
+  const guard = vi.spyOn(repository, "needsRemoteDiff").mockReturnValue(true);
+  try {
+    expect(await checkoutPullRequest(N)).toBe(false);
+    await openInWorktree(N);
+    expect(checkout).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalled();
+  } finally {
+    guard.mockRestore();
+  }
 });

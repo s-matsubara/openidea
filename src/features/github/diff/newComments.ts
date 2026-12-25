@@ -10,6 +10,8 @@
  *   commit comment at the line's diff position (merge base ↔ commit) on a commit's diff.
  */
 import { create } from "zustand";
+import { requireConnection } from "../data/repository";
+import { tx } from "@/platform/i18n";
 import { compareChangedFiles } from "../api/requests";
 import { addCommitComment, createReview, createThread } from "../data/operations";
 import { loadPullRequestData } from "../data/pullRequest";
@@ -93,8 +95,15 @@ async function afterRevision(c: NewComment): Promise<string> {
 
 /** Sends `body` with `action`; the comment is closed once it is created. */
 export async function submitNewComment(c: NewComment, action: SubmitAction, body: string): Promise<void> {
+  const connection = requireConnection();
+  const check = () => {
+    if (requireConnection() !== connection || !useNewComments.getState().comments.some((draft) => draft.id === c.id))
+      throw new Error(tx("GitHub repository changed."));
+  };
+  check();
   if (action === "reviewComment") {
     const pending = await loadPullRequestData(c.number, "pendingReview");
+    check();
     if (!pending) throw new Error("No pending review");
     if (c.commit === null) {
       const t = draftThread(c.path, c.location, body);
@@ -113,6 +122,7 @@ export async function submitNewComment(c: NewComment, action: SubmitAction, body
       const patch = files.find((f) => f.filename === c.path)?.patch;
       const position = diffPosition(patch, c.location.side, c.location.line);
       if (position === null) throw new Error("Can't map file line to diff");
+      check();
       await addCommitComment(c.number, {
         reviewId: pending.id,
         body,
@@ -122,9 +132,11 @@ export async function submitNewComment(c: NewComment, action: SubmitAction, body
       });
     }
   } else {
+    const commitOid = await afterRevision(c);
+    check();
     await createReview(c.number, {
       event: action === "singleComment" ? "COMMENT" : undefined,
-      commitOid: await afterRevision(c),
+      commitOid,
       threads: [draftThread(c.path, c.location, body)],
     });
     setReviewDiffSettings({ reviewCommentsPreferred: action === "startReview" });

@@ -10,6 +10,7 @@ import clsx from "clsx";
 import { Icon, List, Popup } from "@/ui";
 import { useTx } from "@/platform/i18n";
 import type { GHPullRequest } from "../api/types";
+import { needsRemoteDiff } from "../data/repository";
 import { checkoutPullRequest, openInWorktree } from "../data/local";
 import { copyBranchName, showInGitLog } from "./flow";
 import { headBranchLabel } from "./model";
@@ -33,6 +34,7 @@ export function BranchWidget({
   const tx = useTx();
   const anchor = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const remoteOnly = needsRemoteDiff();
   const source = headBranchLabel(pr);
   const actions: BranchAction[] = ["checkout", ...(checkedOut ? [] : ["worktree" as const]), "log", "copy"];
   const label: Record<BranchAction, string> = {
@@ -42,6 +44,7 @@ export function BranchWidget({
     copy: tx("Copy Branch Name"),
   };
   const run = (a: BranchAction) => {
+    if (remoteOnly && a !== "copy") return;
     setOpen(false);
     if (a === "checkout") void checkoutPullRequest(pr.number);
     else if (a === "worktree") void openInWorktree(pr.number);
@@ -80,13 +83,19 @@ export function BranchWidget({
             hoverSelects
             aria-label={tx("Branches")}
             renderItem={(a, state) => (
-              <div className={styles.popupRow} data-active={state.active || undefined}>
+              <div
+                aria-disabled={remoteOnly && a !== "copy"}
+                className={styles.popupRow}
+                data-active={state.active || undefined}
+              >
                 {label[a]}
               </div>
             )}
           />
           <div className={styles.advertiser}>
-            {hasRemoteBranch ? (
+            {remoteOnly ? (
+              tx("This action requires a local Git checkout.")
+            ) : hasRemoteBranch ? (
               tx`${pr.baseRefName} ← ${source}`
             ) : (
               <>

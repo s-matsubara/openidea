@@ -40,7 +40,7 @@ import {
   reloadPullRequestData,
   subscribePullRequestData,
 } from "../data/pullRequest";
-import { currentUserHasPermission, useGhRepository } from "../data/repository";
+import { repositoryKey, currentUserHasPermission, useGhRepository } from "../data/repository";
 import { addDraft, discardNewComment, ThreadInlay } from "./Inlays";
 import {
   adjacentThread,
@@ -62,6 +62,7 @@ import { ReviewToolbar } from "./ReviewToolbar";
 
 export interface ReviewDiffContext {
   number: number;
+  repository?: string;
   /** Repository-relative path. */
   path: string;
   /** The commit whose diff this is; null for the pull request's changes. */
@@ -72,7 +73,12 @@ export interface ReviewDiffContext {
 export function reviewDiffContext(data: DiffData): ReviewDiffContext | null {
   const c = data.context;
   if (c?.kind !== PULL_REQUEST_DIFF || typeof c.number !== "number" || typeof c.path !== "string") return null;
-  return { number: c.number, path: c.path, commit: typeof c.commit === "string" ? c.commit : null };
+  return {
+    repository: typeof c.repository === "string" ? c.repository : undefined,
+    number: c.number,
+    path: c.path,
+    commit: typeof c.commit === "string" ? c.commit : null,
+  };
 }
 
 /** The files of single commits (their patches give the commentable lines), per commit. */
@@ -108,11 +114,21 @@ let navigated: { number: number; id: string; path: string; side: Side; line: num
 /** The review diff focused last (the editor actions apply to it). */
 let active: ReviewDiff | null = null;
 
-export const activeReviewDiff = () => active;
+export const activeReviewDiff = () => (active?.isCurrent() ? active : null);
+
+function currentReviewKey() {
+  const connection = useGhRepository.getState().connection;
+  return connection ? JSON.stringify([connection.root, repositoryKey(connection.coordinates)]) : undefined;
+}
 
 function setActive(diff: ReviewDiff | null) {
   active = diff;
   setContext("githubReviewDiff", !!diff);
+}
+
+function CurrentToolbar({ diff }: { diff: ReviewDiff }) {
+  useGhRepository((s) => s.connection);
+  return diff.isCurrent() ? <ReviewToolbar diff={diff} /> : null;
 }
 
 export class ReviewDiff implements DiffViewerContribution {
@@ -121,9 +137,15 @@ export class ReviewDiff implements DiffViewerContribution {
   private hidden = new Set<string>();
   private commitPatch: string | null | undefined = undefined;
   private disposers: Array<() => void> = [];
-  readonly Toolbar = () => <ReviewToolbar diff={this} />;
+  private readonly repository: string | undefined;
+  isCurrent() {
+    return !!this.repository && this.repository === currentReviewKey();
+  }
+  readonly Toolbar = () => <CurrentToolbar diff={this} />;
 
   constructor(readonly ctx: ReviewDiffContext) {
+    this.repository = ctx.repository ?? currentReviewKey();
+    if (!this.isCurrent()) return;
     const n = ctx.number;
     for (const key of ["details", "threads", "pendingReview", "changes", "viewedState"] as const)
       void loadPullRequestData(n, key).catch(() => undefined);
@@ -215,9 +237,10 @@ export class ReviewDiff implements DiffViewerContribution {
     if (!host) return;
     const n = this.number;
     const option = useReviewDiffSettings.getState().threadsView;
-    const threads = this.threads();
-    const drafts = newCommentsOf(n, this.ctx.path, this.ctx.commit);
-    const ranges = this.commentable();
+    const current = this.isCurrent();
+    const threads = current ? this.threads() : [];
+    const drafts = current ? newCommentsOf(n, this.ctx.path, this.ctx.commit) : [];
+    const ranges = current ? this.commentable() : null;
     for (const pane of host.panes()) {
       const review = new ReviewInlays(this.hidden);
       for (const t of threads) {
@@ -246,6 +269,7 @@ export class ReviewDiff implements DiffViewerContribution {
   // Gutter requests (lines of the pane showing `side`)
 
   private request(side: Side, range: LineRange) {
+    if (!this.isCurrent()) return;
     requestNewComment(this.number, this.ctx.path, this.ctx.commit, newCommentLocation(side, range.start, range.end));
   }
 
@@ -289,6 +313,7 @@ export class ReviewDiff implements DiffViewerContribution {
   }
 
   toggleViewed() {
+    if (!this.isCurrent()) return;
     const viewed = this.viewed();
     if (viewed !== null) void setViewed(this.number, [this.ctx.path], !viewed).catch(() => undefined);
   }

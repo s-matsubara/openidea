@@ -5,6 +5,7 @@
  * pending review, the list row — so every view of the pull request follows. Errors
  * propagate to the caller, which shows them where IntelliJ does.
  */
+import { tx } from "@/platform/i18n";
 import * as api from "../api/requests";
 import type {
   GHDiffSide,
@@ -26,7 +27,7 @@ import {
   setPullRequestData,
   updateTimeline,
 } from "./pullRequest";
-import { requireConnection, useGhRepository, type GHConnection } from "./repository";
+import { needsRemoteDiff, requireConnection, useGhRepository, type GHConnection } from "./repository";
 
 const settle = (ps: Array<Promise<unknown>>) => Promise.allSettled(ps).then(() => undefined);
 
@@ -108,6 +109,7 @@ export async function mergePullRequest(
 
 /** Deletes the merged head branch (the timeline's merged banner). */
 export async function deleteMergedBranch(number: number, refId: string) {
+  if (needsRemoteDiff()) return;
   await api.deleteRef(refId);
   await settle([reloadPullRequestData(number, "details"), updateTimeline(number)]);
 }
@@ -170,7 +172,10 @@ export async function createReview(
     threads?: GHPullRequestDraftReviewThread[];
   } = {},
 ): Promise<GHPullRequestPendingReview> {
-  const review = await api.createReview({ pullRequestId: await pullRequestId(number), ...input });
+  const connection = requireConnection();
+  const id = await pullRequestId(number);
+  if (connection !== requireConnection()) throw new Error(tx("GitHub repository changed."));
+  const review = await api.createReview({ pullRequestId: id, ...input });
   await refreshReview(number);
   return review;
 }
@@ -275,10 +280,14 @@ export async function addCommitComment(
  * Replies to the review comment `replyToCommentId` (in the pending review, else a new one).
  */
 export async function replyToComment(number: number, replyToCommentId: string, body: string) {
+  const connection = requireConnection();
   const pending = await loadPullRequestData(number, "pendingReview");
-  const reviewId = pending?.id ?? (await api.createReview({ pullRequestId: await pullRequestId(number) })).id;
+  if (connection !== requireConnection()) throw new Error(tx("GitHub repository changed."));
+  const reviewId = pending?.id ?? (await createReview(number)).id;
+  if (connection !== requireConnection()) throw new Error(tx("GitHub repository changed."));
   const comment = await api.addReviewComment({ reviewId, body, inReplyTo: replyToCommentId });
   // A reply outside a review is posted at once, like GitHub's "Reply".
+  if (connection !== requireConnection()) throw new Error(tx("GitHub repository changed."));
   if (!pending) await api.submitReview(reviewId, "COMMENT", null);
   await refreshReview(number);
   return comment;
@@ -327,8 +336,10 @@ export async function unresolveThread(number: number, threadId: string) {
 /**
  * Adds a conversation comment (the timeline's composer).
  */
-export async function addIssueComment(number: number, body: string) {
+export async function addIssueComment(number: number, body: string, connection: GHConnection | null) {
+  if (!connection || requireConnection() !== connection) throw new Error(tx("GitHub repository changed."));
   await api.createIssueComment(number, body);
+  if (connection !== useGhRepository.getState().connection) return;
   await updateTimeline(number);
 }
 

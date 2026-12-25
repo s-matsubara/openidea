@@ -163,6 +163,22 @@ test("GitHub Issues matches Pull Requests header, search chips, rows, and contex
   await expect(page.getByRole("textbox", { name: "Search pull requests" })).toBeVisible();
   await expect(page.getByText("feat(run): choose the run device from plugin device providers")).toBeVisible();
 
+  // The same PR list remains available with and without a colocated Git checkout.
+  for (const colocated of [true, false]) {
+    const remoteOnly = await page.evaluate(async (hasGit) => {
+      const modulePath = "/src/features/github/data/repository.ts";
+      const { refreshConnection, needsRemoteDiff } = await import(/* @vite-ignore */ modulePath);
+      Object.assign(window.__ipc.handlers, {
+        vcs_roots: () => [{ root: "/dev/openidea", kind: "jj" }],
+        fs_read_dir: () => (hasGit ? [{ name: ".git" }] : []),
+      });
+      await refreshConnection();
+      return needsRemoteDiff();
+    }, colocated);
+    expect(remoteOnly).toBe(!colocated);
+    await expect(page.getByText("feat(run): choose the run device from plugin device providers")).toBeVisible();
+  }
+
   // Switch to GitHub Issues
   await page.evaluate(async () => {
     const contributions = "/src/workbench/contributions.ts";

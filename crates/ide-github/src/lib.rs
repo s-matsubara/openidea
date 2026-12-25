@@ -4,6 +4,40 @@
 //! Every function blocks; callers run them off the UI / command threads.
 
 mod account;
+
+#[cfg(test)]
+mod jj_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_jj_target() {
+        let mut seen = Vec::new();
+        let targets = ["github.com/untrusted/repo", "git.example.org/org/missing", "git.example.org/org/live"];
+        let result = probe_remotes(targets.into_iter(), "git.example.org", |url| {
+            seen.push(url.to_owned());
+            Ok(process::Output { success: url.ends_with("/live"), stderr: String::new(), stdout: String::new() })
+        })
+        .unwrap();
+        assert!(result.success);
+        assert_eq!(seen, ["https://git.example.org/org/missing", "https://git.example.org/org/live"]);
+        assert_eq!(view_args(Some("github.com/me/app"))[2], "github.com/me/app");
+        assert_eq!(github_target("git@github.com:me/app.git").as_deref(), Some("github.com/me/app"));
+    }
+    #[test]
+    fn keep_git_discovery() {
+        assert_eq!(view_args(None), ["repo", "view", "--json", REPO_FIELDS]);
+    }
+    #[test]
+    fn reject_invalid_targets() {
+        for url in ["https://example.com/a/b/c", "https://-host/a/b", "file:///a/b", "https://github.com/a/.."] {
+            assert!(github_target(url).is_none());
+        }
+    }
+    #[test]
+    fn strip_credentials() {
+        assert_eq!(github_target("https://token@github.com/me/app.git").as_deref(), Some("github.com/me/app"));
+    }
+}
 mod model;
 mod process;
 
@@ -95,15 +129,98 @@ fn trusted_repo(root: &Path) -> IdeResult<Repo> {
     Ok(repo)
 }
 
+// Never forward a configured URL (it may include credentials) or arbitrary CLI options.
+fn github_target(url: &str) -> Option<String> {
+    let url = url.trim_end_matches('/');
+    let (host, path) = if let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("ssh://")) {
+        rest.split_once('/')?
+    } else {
+        url.strip_prefix("git@")?.split_once(':')?
+    };
+    let host = host.rsplit('@').next()?.to_ascii_lowercase();
+    let (owner, name) = path.split_once('/')?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    let valid = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && !s.starts_with('-')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    (valid(&host) && valid(owner) && valid(name)).then(|| format!("{host}/{owner}/{name}"))
+}
+
+// An inaccessible fork must not hide a usable upstream. Limit probes to authenticated hosts.
+fn probe_remotes<'a>(
+    targets: impl Iterator<Item = &'a str>,
+    hosts: &str,
+    mut view: impl FnMut(&str) -> IdeResult<process::Output>,
+) -> IdeResult<process::Output> {
+    let mut last = process::Output {
+        success: false,
+        stdout: String::new(),
+        stderr: "Run gh auth login for the GitHub host".into(),
+    };
+    for target in targets {
+        let Some((host, _)) = target.split_once('/') else { continue };
+        if !hosts.lines().any(|h| h.eq_ignore_ascii_case(host)) {
+            continue;
+        }
+        last = view(&format!("https://{target}"))?;
+        if last.success {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+fn view_args(target: Option<&str>) -> Vec<&str> {
+    let mut args = vec!["repo", "view"];
+    args.extend(target);
+    args.extend(["--json", REPO_FIELDS]);
+    args
+}
+
 /// Whether gh is installed and signed in, and which GitHub repository `root` maps to.
 pub fn availability(root: &Path) -> GhAvailability {
     if gh_executable().is_none() {
         return GhAvailability::NotInstalled;
     }
+    // gh cannot discover a repository from a standalone jj working directory.
+    let standalone = root.join(".jj").is_dir() && !root.join(".git").exists();
+    let targets = if standalone {
+        let Ok(remotes) = trusted_repo(root).and_then(|repo| repo.remotes()) else {
+            return GhAvailability::Error { message: "Could not read jj Git remotes".into() };
+        };
+        let targets: Vec<_> =
+            remotes.iter().filter_map(|r| github_target(r.resolved_url.as_deref().unwrap_or(&r.url))).collect();
+        if targets.is_empty() {
+            return GhAvailability::NotGitHub { message: "Add a GitHub remote to the jj workspace".into() };
+        }
+        Some(targets)
+    } else {
+        None
+    };
     let (repo, login) = std::thread::scope(|s| {
         let repo = s.spawn(|| {
-            let cmd = command(root, &["repo", "view", "--json", REPO_FIELDS])?;
-            process::run(cmd, QUICK, None)
+            let started = std::time::Instant::now();
+            let view = |target: Option<&str>| {
+                let cmd = command(root, &view_args(target))?;
+                process::run(cmd, QUICK.saturating_sub(started.elapsed()), None)
+            };
+            let Some(targets) = targets else {
+                return view(None);
+            };
+            let hosts = run(
+                root,
+                &[
+                    "auth",
+                    "status",
+                    "--json",
+                    "hosts",
+                    "--jq",
+                    ".hosts | to_entries | map(select(.value | any(.active and .state == \"success\"))) | .[].key",
+                ],
+            )?;
+            probe_remotes(targets.iter().map(String::as_str), &hosts, |url| view(Some(url)))
         });
         let login = s.spawn(|| run(root, &["api", "user", "--jq", ".login"]));
         (repo.join(), login.join())

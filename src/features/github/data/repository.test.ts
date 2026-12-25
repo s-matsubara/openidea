@@ -18,7 +18,8 @@ vi.mock("@/platform/ipc", () => ({
     return r.data;
   },
   commands: {
-    vcsRoots: () => ok(Object.keys(layout).map((root) => ({ root }))),
+    fsReadDir: () => ok([]),
+    vcsRoots: () => ok(Object.keys(layout).map((root) => ({ root, kind: "jj" }))),
     vcsRemotes: (root: string | null) => ok(layout[root ?? ""] ?? []),
     ghAvailability: (repo: string | null) => ghAvailability(repo),
     ghApi: (repo: string | null, req: { endpoint: string; host: string | null }) => ghApi(repo, req),
@@ -28,6 +29,7 @@ vi.mock("@/platform/ipc", () => ({
 import { useProject } from "@/platform/project";
 import { rest } from "../api/client";
 import {
+  needsRemoteDiff,
   connectedRoot,
   connectedRemotes,
   connect,
@@ -276,5 +278,49 @@ describe("switching projects", () => {
     answer();
     await stale;
     expect(useGhRepository.getState()).toMatchObject({ availability: null, checking: false, connection: null });
+  });
+});
+
+describe("standalone jj", () => {
+  function setup(saved?: string) {
+    useProject.setState({ project: { root: "/w" } as never });
+    if (saved) localStorage.setItem("openidea.github.repository.v1:/w", saved);
+    ghAvailability.mockReturnValue(
+      ok({ kind: "ready", repo: { nameWithOwner: "org/android", url: "https://github.com/org/android" }, login: "me" }),
+    );
+    ghApi.mockImplementation((_, req) =>
+      ok(
+        JSON.stringify(
+          req.endpoint === "user"
+            ? { id: 1, login: "me" }
+            : { data: { repository: { id: "R", name: "android", owner: { login: "org" } } } },
+        ),
+      ),
+    );
+  }
+  it("connects to one remote with no local Git", async () => {
+    layout = { "/w/android": FOLDER["/w/android"]! };
+    setup();
+    await refreshConnection();
+    expect(connectedRoot()).toBe("/w/android");
+    expect(needsRemoteDiff()).toBe(true);
+  });
+  it("uses the saved remote", async () => {
+    setup("github.com/org/ios");
+    await refreshConnection();
+    expect(connectedRoot()).toBe("/w/ios");
+    expect(needsRemoteDiff()).toBe(true);
+  });
+  it("waits for a choice if the saved repository disappeared", async () => {
+    setup("github.com/org/old");
+    await refreshConnection();
+    expect(useGhRepository.getState().connection).toBeNull();
+    expect(useGhRepository.getState().remotes).toHaveLength(2);
+  });
+  it.each(["notInstalled", "notLoggedIn", "notGitHub"])("preserves the failure %s", async (kind) => {
+    ghAvailability.mockReturnValue(ok({ kind }));
+    await refreshConnection();
+    expect(useGhRepository.getState().availability?.kind).toBe(kind);
+    expect(useGhRepository.getState().connection).toBeNull();
   });
 });
