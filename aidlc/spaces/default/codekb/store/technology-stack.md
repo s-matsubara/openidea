@@ -12,3 +12,7 @@
 | テスト | Vitest 5、Playwright 1.64、Cargo のテスト | `package.json`、`Cargo.toml` |
 
 バージョンはマニフェスト宣言に基づく。ロック解決後の全依存バージョンは調査範囲外。
+
+## エージェントの作業分離
+
+画面は React ^19.3.1、開発環境は Vite ^8.3.5、画面のテストは Vitest ^5.0.5（package.json の指定）。Rust の VCS 層は設定された jj 実行ファイルを利用する。workspace の登録にパスが含まれない環境を考慮し、更新・削除時には所在地を検証する。

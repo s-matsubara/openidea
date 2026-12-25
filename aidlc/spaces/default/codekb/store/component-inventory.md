@@ -19,3 +19,10 @@
 ## macOS アプリアイコンの既存実装
 
 `src-tauri/src/xcode_icon.rs` は macOS の AppKit `NSWorkspace::iconForFile` でバンドルから画像を取得し、64 px PNG を data URL にする。`xcode_app_icon` はブロッキング処理を別スレッドに委譲する。フロントエンドは画像が得られるまで組み込みグリフを使用する。PNG 描画部分は関連する実装例で、Xcode 固有のパス発見とプロセス内で一度だけ取得する `OnceLock` は対象が複数で再検出されるブラウザにはそのまま適用できない。根拠は `src-tauri/src/xcode_icon.rs:34`、`src-tauri/src/commands/app.rs:553`、`src/features/app/NewProject.tsx:186`。
+
+## エージェントの作業分離
+
+- `HomeEditor` が Git の情報を基に作業場所の候補を作り、`ChangesTab` が変更と試行間の比較を表示する。
+- `AgentManager` がタスクの作業場所と基準コミットを保持し、`worktree` が作成、再利用、削除、差分、採用を担当する。
+- `swarm.rs` はメンバーごとに作業場所とブランチを関連づけ、別ホストへの移動を調整する。
+- `jjWorkspaces.tsx` と `ide-vcs/src/jj.rs` が jj 登録の一覧、作成、復旧、削除を扱う。

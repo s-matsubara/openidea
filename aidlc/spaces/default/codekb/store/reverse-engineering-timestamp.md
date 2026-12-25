@@ -2,6 +2,11 @@
 
 ## Run Record
 
+- Date: 2026-12-25
+- Commit: unknown
+
+エージェントの Git 依存と既存の jj 操作を重点調査した。前回の記録を以下に残す。
+
 - Date: 2026-12-20
 - Commit: 02ed0959fb1d192b639f9bed6c15604308a06486
 
@@ -12,10 +17,32 @@
 ```yaml
 scope_version: 1
 kind: partial
-intent: browser-app-icons
-fingerprint: 8eafb9179e36ab8069c350d2dcc28f98151c7884
+intent: agent-jj-workspaces
+fingerprint: unknown
 analyzed:
   paths:
+    - crates/ide-agent/src/lib.rs
+    - crates/ide-agent/src/worktree.rs
+    - crates/ide-agent/src/backend_changes.rs
+    - crates/ide-agent/src/swarm.rs
+    - crates/ide-host/src/project.rs
+    - crates/ide-host/src/ops/agent.rs
+    - crates/ide-host/src/ops/vcs/commands.rs
+    - crates/ide-vcs/src/jj.rs
+    - crates/ide-vcs/src/repo.rs
+    - src/features/agents/HomeEditor.tsx
+    - src/features/agents/session/ChangesTab.tsx
+    - src/features/vcs/jjWorkspaces.tsx
+  components:
+    - エージェントの分離と差分管理
+    - jj workspace 操作とリポジトリ検出
+    - 新規タスクと変更レビュー
+shallow:
+  paths:
+    - src/features/github/
+    - src/features/agents/
+    - src/features/vcs/
+    - package.json
     - src/features/web/BrowserSettings.tsx
     - src/features/web/browsers.ts
     - src/features/web/WebEditor.tsx
@@ -24,14 +51,6 @@ analyzed:
     - src-tauri/src/xcode_icon.rs
     - crates/ide-web/src/browsers.rs
     - crates/ide-web/src/registrations.rs
-  components:
-    - ブラウザ設定と登録
-    - ブラウザ検出と起動
-    - デスクトップ Web コマンド
-    - HTML エディタと Web アクション
-    - macOS アプリアイコンの既存実装
-shallow:
-  paths:
     - src/editor/
     - src/platform/
     - src/ui/

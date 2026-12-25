@@ -17,3 +17,7 @@
 ## 共有ホスト API
 
 `ide-host::ops::web::web_url` は指定ファイルを開く組み込みサーバーの URL を返す。エディタ側は `file.save`、URL 取得、`web_open` の順に実行する。組み込みサーバーはループバックで稼働する。アイコン表示に、このサービスへのリクエストは現状ない。
+
+## エージェントの作業分離
+
+`ops/agent.rs` の `agent_checkout_branch` はブランチ名と作成フラグを取る。`agent_changes`、`agent_grouped_changes`、`agent_rollback_changes` がレビューを支え、`agent_accept_changes`、`agent_unaccept_changes`、`agent_swap_accepted_changes` が採用状態を変える。`ops/vcs/commands.rs` の `vcs_jj_workspaces`、`vcs_jj_add_workspace`、`vcs_jj_update_workspace`、`vcs_jj_remove_workspace` は別の公開操作。追加は名前、パス、起点を受け取り、更新と削除では想定した登録情報を照合する。

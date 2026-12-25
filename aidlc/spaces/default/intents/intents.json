@@ -6,5 +6,13 @@
     "scope": "classic",
     "status": "in-flight",
     "request": "d0f1d834"
+  },
+  {
+    "uuid": "01a2ad37-780b-7d01-bdda-acc48c55971b",
+    "slug": "agent-jj-workspaces",
+    "dirName": "261225-agent-jj-workspaces",
+    "scope": "small-extension",
+    "status": "complete",
+    "request": "400d3a16"
   }
 ]

@@ -19,3 +19,7 @@
 | `src/features/web/index.ts` | ワークベンチへの登録とメニュー |
 | `crates/ide-web/src/registrations.rs` | ローカル保存、登録検証、起動先解決 |
 | `crates/ide-web/src/browsers.rs` | 既知ブラウザの OS 別探索と起動 |
+
+## エージェントの作業分離
+
+`crates/ide-agent/src/lib.rs` は単独起動（2558 行付近）、並列起動（2815 行付近）、自動評価（10745 行付近）を制御する。`worktree.rs` は分離先とファイル履歴を扱い、`backend_changes.rs` は別の VCS 向けの開始時コピーを管理する。UI は `src/features/agents/` と `src/features/vcs/` に分かれる。
