@@ -1218,6 +1218,7 @@ pub fn diff_hunks(old_text: &str, new_text: &str) -> Vec<LineHunk> {
 pub struct Repo {
     execution_allowed: std::sync::atomic::AtomicBool,
     kind: VcsKind,
+    explicit_git: bool,
     git_executable: std::sync::RwLock<Option<std::sync::Arc<Path>>>,
 
     root: PathBuf,
@@ -1247,9 +1248,9 @@ impl Repo {
         self.kind
     }
 
-    /// Git operations must never run on a colocated Jujutsu working copy.
+    /// Colocated Git needs an explicit directory mapping.
     pub fn require_git(&self) -> IdeResult<()> {
-        if self.kind == VcsKind::Jj || repo::jj_root(&self.root).is_some() {
+        if self.kind == VcsKind::Jj || (!self.explicit_git && repo::jj_root(&self.root).is_some()) {
             return Err(ide_core::IdeError::unavailable(
                 "Git operations are disabled for Jujutsu repositories; jj operations are not supported yet",
             ));
@@ -1270,6 +1271,10 @@ impl Repo {
 
     /// Discovers the Git or Jujutsu repository containing `path`; `Ok(None)` outside one. The
     /// repository is in Restricted Mode until [`Repo::set_execution_allowed`] says otherwise.
+    pub fn discover_git(path: &Path) -> IdeResult<Option<Self>> {
+        repo::discover_git(path, true)
+    }
+
     pub fn discover(path: &Path) -> IdeResult<Option<Self>> {
         repo::discover(path)
     }
@@ -2973,6 +2978,11 @@ fn decode_conflict_blobs(blobs: [Option<Vec<u8>>; 3], encoding: TextEncoding) ->
 struct Grant {
     allowed: bool,
     git: Option<std::sync::Arc<Path>>,
+    mapped_git: Option<std::sync::Arc<Path>>,
+}
+
+fn mapped_git(root: &Path) -> bool {
+    EXECUTION.with(|current| current.borrow().as_ref().and_then(|grant| grant.mapped_git.as_deref()) == Some(root))
 }
 
 // `None`: nobody has decided yet. Git started now is restricted, and the first scope entered
@@ -2988,8 +2998,12 @@ impl ExecutionScope {
         EXECUTION.with(|current| {
             let mut current = current.borrow_mut();
             let grant = match current.as_ref() {
-                Some(outer) => Grant { allowed: outer.allowed && allowed, git: outer.git.clone() },
-                None => Grant { allowed, git },
+                Some(outer) => Grant {
+                    allowed: outer.allowed && allowed,
+                    git: outer.git.clone(),
+                    mapped_git: outer.mapped_git.clone(),
+                },
+                None => Grant { allowed, git, mapped_git: None },
             };
             Self(current.replace(grant))
         })
@@ -3047,6 +3061,14 @@ impl Repo {
     }
     pub(crate) fn execution_scope(&self) -> ExecutionScope {
         let git = self.git_executable.read().unwrap_or_else(|p| p.into_inner()).clone();
-        ExecutionScope::enter_with(self.execution_allowed.load(std::sync::atomic::Ordering::Acquire), git)
+        let scope = ExecutionScope::enter_with(self.execution_allowed.load(std::sync::atomic::Ordering::Acquire), git);
+        if self.explicit_git {
+            EXECUTION.with(|current| {
+                if let Some(grant) = current.borrow_mut().as_mut() {
+                    grant.mapped_git = Some(self.root.as_path().into());
+                }
+            });
+        }
+        scope
     }
 }

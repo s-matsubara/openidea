@@ -141,7 +141,10 @@ async function confirmDelete(tasks: AgentTask[]) {
   if (r)
     await runTasks(
       tasks,
-      (t) => deleteTask(t.id, t.isolation === "worktree" && r.removeWorktree, r.deleteSession),
+      (t) =>
+        t.isolation === "jjWorkspace"
+          ? deleteTask(t.id, r.removeWorktree, r.deleteSession, r.discardJj)
+          : deleteTask(t.id, t.isolation === "worktree" && r.removeWorktree, r.deleteSession),
       tx("Cannot delete agent tasks"),
     );
 }

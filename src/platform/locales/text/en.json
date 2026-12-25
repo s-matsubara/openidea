@@ -1,4 +1,11 @@
 {
+  "The selected changes will follow your current Jujutsu change.": "The selected changes will follow your current Jujutsu change.",
+  "New Jujutsu workspace": "New Jujutsu workspace",
+  "Jujutsu revision": "Jujutsu revision",
+  "Select a repository in Directory Mappings.": "Select a repository in Directory Mappings.",
+  "Delete the selected tasks? Jujutsu changes are kept unless you choose to discard them.": "Delete the selected tasks? Jujutsu changes are kept unless you choose to discard them.",
+  "Discard unaccepted changes when removing task workspaces": "Discard unaccepted changes when removing task workspaces",
+  "Remove task workspaces": "Remove task workspaces",
   "1 memory read": "1 memory read",
   "API key limit": "API key limit",
   "Additional command line parameters": "Additional command line parameters",

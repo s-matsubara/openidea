@@ -3,7 +3,18 @@
 use super::*;
 use tokio::io::duplex;
 
+mod jj;
 mod svn;
+
+#[test]
+fn agent_jj_task_roundtrip() {
+    for (wire, mode) in
+        [("worktree", Isolation::Worktree), ("local", Isolation::Local), ("jjWorkspace", Isolation::JjWorkspace)]
+    {
+        assert_eq!(serde_json::from_value::<Isolation>(json!(wire)).unwrap(), mode);
+        assert_eq!(serde_json::to_value(mode).unwrap(), json!(wire));
+    }
+}
 
 #[test]
 fn permission_uses_its_own_command_payload() {
@@ -7331,6 +7342,7 @@ async fn rolling_back_to_a_message_puts_back_the_files_as_it_was_sent() {
         // There before the message was sent.
         assert_eq!(read("mine.txt").as_deref(), Some("mine\n"), "{case}");
         let later = match isolation {
+            Isolation::JjWorkspace => None,
             // In the project's own checkout, a file no turn of the task changed is the user's.
             Isolation::Local => Some("later\n"),
             // In its own worktree, everything changed there since is the task's.

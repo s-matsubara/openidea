@@ -125,6 +125,7 @@ fn is_false(b: &bool) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Isolation {
+    JjWorkspace,
     /// A new git worktree on its own branch.
     Worktree,
     /// The project's own checkout.
@@ -165,9 +166,38 @@ pub struct ExpiredCheckpoints {
     pub turns: u32,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct JjState {
+    pub repo_root: IpcPath,
+    pub workspace_name: String,
+    pub workspace_root: IpcPath,
+    pub owner_task_id: Option<String>,
+    pub base_commit_id: String,
+    pub task_start: String,
+    pub turn_start: Option<String>,
+    pub owned_change_ids: Vec<String>,
+    pub adoption: Option<JjAdoption>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct JjAdoption {
+    pub original_parent: String,
+    pub original_tip: String,
+    pub adopted_parent: String,
+    pub adopted_tip: String,
+    pub change_ids: Vec<String>,
+    /// None for full adoption, selected paths for partial adoption.
+    pub paths: Option<Vec<String>>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTask {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(skip)]
+    pub(crate) jj_state: Option<Box<JjState>>,
     /// Original project folder; absent in tasks saved before per-task roots.
     #[serde(default)]
     pub project_root: Option<IpcPath>,

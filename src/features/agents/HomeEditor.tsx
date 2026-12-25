@@ -11,6 +11,7 @@ import { Button, Icon, IconButton, Select, Spinner, T, tooltipAttrs, type Select
 import { defaultTaskProject } from "./project";
 import { maybeEditorService, usePaneShown, type EditorInput } from "@/workbench/contributions";
 import { AgentBranchPicker } from "./AgentBranchPicker";
+import { onWorkflowSettingsChange } from "@/platform/workflowSettings";
 import { CompareModelsPopup } from "./CompareModelsPopup";
 import { Composer } from "./Composer";
 import { useForwardComposerFocus } from "./sessionFocus";
@@ -150,6 +151,7 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
     worktreesLoaded: boolean;
     current: string | null;
     isGit: boolean;
+    jj?: { name: string; cwd: string }[];
   } | null>(null);
   const [repoRefreshTick, setRepoRefreshTick] = useState(0);
   const repoLoaded = repoState?.root === root;
@@ -169,6 +171,18 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
   // Kept mounted while another tab shows: what changed meanwhile is read again when it shows.
   const shown = usePaneShown();
 
+  useEffect(
+    () =>
+      onWorkflowSettingsChange(
+        (s) => JSON.stringify(s.vcs.mappings),
+        () => {
+          setRepoState(null);
+          setRepoRefreshTick((n) => n + 1);
+        },
+      ),
+    [],
+  );
+
   // Agents installed in Settings (its own window) show up when this one is back in front.
   useEffect(() => {
     const refresh = () => void refreshProviders();
@@ -181,36 +195,68 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
     if (!shown) return;
     let live = true;
     const repo = project?.workspace ? root : null;
-    const loadWorktrees =
-      typeof commands.vcsWorktrees === "function"
-        ? call(commands.vcsWorktrees(repo)).then(
-            (list) => ({ list, loaded: true }),
-            () => ({ list: [] as Worktree[], loaded: false }),
-          )
-        : Promise.resolve({ list: [] as Worktree[], loaded: false });
-    void Promise.all([call(commands.vcsBranchInfo(repo)), call(commands.vcsBranches(repo)), loadWorktrees])
-      .then(([info, list, wt]) => {
+    void (async () => {
+      if (root && typeof commands.vcsRoots === "function") {
+        const roots = await call(commands.vcsRoots());
         if (!live) return;
-        setRepoState({
-          root,
-          branches: list,
-          worktrees: wt.list,
-          worktreesLoaded: wt.loaded,
-          current: info.head,
-          isGit: true,
-        });
-      })
-      .catch(() => {
-        if (live)
+        const key = normalizeWorktreePath(root);
+        const match = roots
+          .filter((r) => {
+            const path = normalizeWorktreePath(r.root);
+            return key === path || key.startsWith(path + "/");
+          })
+          .sort((a, b) => b.root.length - a.root.length)[0];
+        if (match?.kind !== "git") {
+          const jj =
+            match?.kind === "jj"
+              ? (await call(commands.vcsJjWorkspaces(match.root)).catch(() => [])).flatMap((w) =>
+                  !w.current && w.path ? [{ cwd: w.path, name: w.name }] : [],
+                )
+              : undefined;
+          if (live)
+            setRepoState({
+              root,
+              branches: [],
+              worktrees: [],
+              worktreesLoaded: false,
+              current: null,
+              isGit: false,
+              jj,
+            });
+          return;
+        }
+      }
+      const loadWorktrees =
+        typeof commands.vcsWorktrees === "function"
+          ? call(commands.vcsWorktrees(repo)).then(
+              (list) => ({ list, loaded: true }),
+              () => ({ list: [] as Worktree[], loaded: false }),
+            )
+          : Promise.resolve({ list: [] as Worktree[], loaded: false });
+      await Promise.all([call(commands.vcsBranchInfo(repo)), call(commands.vcsBranches(repo)), loadWorktrees]).then(
+        ([info, list, wt]) => {
+          if (!live) return;
           setRepoState({
             root,
-            branches: [],
-            worktrees: [],
-            worktreesLoaded: false,
-            current: null,
-            isGit: false,
+            branches: list,
+            worktrees: wt.list,
+            worktreesLoaded: wt.loaded,
+            current: info.head,
+            isGit: true,
           });
-      });
+        },
+      );
+    })().catch(() => {
+      if (live)
+        setRepoState({
+          root,
+          branches: [],
+          worktrees: [],
+          worktreesLoaded: false,
+          current: null,
+          isGit: false,
+        });
+    });
     return () => {
       live = false;
     };
@@ -305,10 +351,16 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
   }, [shown]);
   // Without git under the project there are no worktrees: force the local checkout.
   const gitOn = useGitEnabled();
-  const isGit = gitOn && (project?.workspace ? repoState?.root === root && repoState.isGit : (project?.isGit ?? false));
+  const jj = repoLoaded ? repoState.jj : undefined;
+  const isGit = gitOn && (repoLoaded ? repoState.isGit : false);
   const compareTargets = draft.compareTargets ?? [];
   const compareActive = compareTargets.length >= 2;
-  const isolation = isGit ? draft.isolation : "local";
+  const isolation =
+    jj && (draft.isolation !== "local" || compareActive)
+      ? "jjWorkspace"
+      : isGit && draft.isolation !== "local"
+        ? "worktree"
+        : "local";
   const base = draft.base ?? current;
   const reusableWorktrees = useMemo(
     () =>
@@ -317,8 +369,11 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
         : [],
     [compareActive, isGit, repoLoaded, tasks, worktrees, worktreesLoaded, root, project?.root],
   );
-  const selectedWorktree =
-    !compareActive && isolation === "worktree" && draft.worktreePath
+  const selectedWorktree = jj
+    ? !compareActive
+      ? jj.find((w) => w.cwd === draft.worktreePath)
+      : undefined
+    : !compareActive && isolation === "worktree" && draft.worktreePath
       ? (reusableWorktrees.find((w) => normalizeWorktreePath(w.cwd) === normalizeWorktreePath(draft.worktreePath!)) ??
         null)
       : null;
@@ -347,7 +402,7 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
         !!provider?.installed &&
         !unavailableModel) &&
     !starting &&
-    (!project?.workspace || repoState?.root === root);
+    (!root || repoLoaded);
 
   const openMcp = () => setMcpOpenRequest((n) => n + 1);
   const openSkills = () => setSkillsOpenRequest((n) => n + 1);
@@ -552,8 +607,9 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
                 open={compareOpen}
                 anchor={addContextRef}
                 targets={compareTargets}
-                judge={draft.compareJudge ?? null}
-                onChange={(nextTargets, nextJudge) => setCompareTargets(nextTargets, nextJudge)}
+                judge={jj ? null : (draft.compareJudge ?? null)}
+                allowJudge={!jj}
+                onChange={(nextTargets, nextJudge) => setCompareTargets(nextTargets, jj ? null : nextJudge)}
                 onClear={() => {
                   clearCompareTargets();
                   setCompareOpen(false);
@@ -651,6 +707,35 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
               <span className={styles.label}>{projectLabel}</span>
             </span>
           ) : null}
+          {jj && (
+            <>
+              <Select
+                variant="ghost"
+                aria-label="Isolation"
+                value={isolationValue}
+                options={[
+                  ...(!compareActive ? [{ value: "local", label: tx("Local checkout") }] : []),
+                  { value: "jjWorkspace", label: tx("New Jujutsu workspace") },
+                  ...(!compareActive ? jj.map((w) => ({ value: "wt:" + w.cwd, label: w.name, detail: w.cwd })) : []),
+                ]}
+                onChange={(value) =>
+                  updateDraft({
+                    isolation: value === "local" ? "local" : "jjWorkspace",
+                    isolationChosen: true,
+                    worktreePath: value.startsWith("wt:") ? value.slice(3) : null,
+                  })
+                }
+              />
+              {isolation === "jjWorkspace" && !selectedWorktree && (
+                <input
+                  aria-label={tx("Jujutsu revision")}
+                  placeholder="@"
+                  value={draft.base ?? ""}
+                  onChange={(e) => updateDraft({ base: e.currentTarget.value || null })}
+                />
+              )}
+            </>
+          )}
           {isGit && (
             <Select
               variant="ghost"
@@ -725,7 +810,9 @@ export function HomeEditor({ docked = false, input }: { docked?: boolean; input?
           {isolation === "worktree" && selectedWorktree && (
             <span className={styles.project} title={selectedWorktree.cwd}>
               <Icon name="branch" size={13} />
-              <span className={styles.label}>{selectedWorktree.branch ?? basename(selectedWorktree.cwd)}</span>
+              <span className={styles.label}>
+                {("branch" in selectedWorktree ? selectedWorktree.branch : undefined) ?? basename(selectedWorktree.cwd)}
+              </span>
             </span>
           )}
         </div>

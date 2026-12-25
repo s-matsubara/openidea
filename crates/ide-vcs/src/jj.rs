@@ -2337,6 +2337,38 @@ fn workspace_command(repo: &crate::Repo, args: &[&str]) -> IdeResult<String> {
     String::from_utf8(out.stdout).map_err(|_| IdeError::invalid("invalid jj workspace output"))
 }
 
+impl crate::Repo {
+    pub fn jj_workspace_command(&self, args: &[&str]) -> IdeResult<String> {
+        workspace_command(self, args)
+    }
+
+    pub fn jj_resolve_revision(&self, revision: &str) -> IdeResult<String> {
+        let id = workspace_command(self, &["log", "--no-graph", "-r", revision, "-T", "commit_id ++ \"\\n\""])?;
+        if id.lines().count() != 1 {
+            return Err(IdeError::invalid("Choose exactly one Jujutsu revision"));
+        }
+        Ok(id.trim().to_owned())
+    }
+
+    pub fn jj_verify_workspace(&self, name: &str, path: &Path) -> IdeResult<JjWorkspace> {
+        self.require_execution_allowed()?;
+        let target = path.canonicalize()?;
+        if workspace_repository(self.root())? != workspace_repository(&target)? {
+            return Err(IdeError::invalid("Workspace repository changed"));
+        }
+        let row = workspaces(self)?
+            .into_iter()
+            .find(|w| w.name == name && w.path.as_ref().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&target))
+            .ok_or_else(|| IdeError::invalid("Workspace registration changed"))?;
+        let local = crate::Repo::discover(&target)?.ok_or_else(|| IdeError::invalid("Workspace disappeared"))?;
+        local.set_execution_allowed(true);
+        if !workspaces(&local)?.iter().any(|w| w.current && w.name == name) {
+            return Err(IdeError::invalid("Workspace was replaced"));
+        }
+        Ok(row)
+    }
+}
+
 pub(crate) fn workspaces(repo: &crate::Repo) -> IdeResult<Vec<JjWorkspace>> {
     // root() is optional, and is only supported by jj versions which record workspace paths.
     let template = r#"json({"name" => name, "path" => root, "changeId" => target.change_id(), "commitId" => target.commit_id()}) ++ "\n""#;
@@ -2536,6 +2568,43 @@ mod workspace_tests {
         assert_eq!(secondary.remotes().unwrap(), remotes);
         secondary.set_execution_allowed(false);
         assert!(secondary.remotes().is_err());
+    }
+
+    fn agent_repo() -> (tempfile::TempDir, crate::Repo) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("main");
+        assert!(
+            Command::new(detected_jj_executable().unwrap())
+                .args(["git", "init"])
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = crate::Repo::discover(&root).unwrap().unwrap();
+        repo.set_execution_allowed(true);
+        workspace_command(&repo, &["config", "set", "--repo", "signing.behavior", "drop"]).unwrap();
+        (tmp, repo)
+    }
+
+    #[test]
+    fn agent_jj_revision_pins_working_copy() {
+        let (_tmp, repo) = agent_repo();
+        std::fs::write(repo.root().join("example"), "one").unwrap();
+        let id = repo.jj_resolve_revision("@").unwrap();
+        std::fs::write(repo.root().join("example"), "two").unwrap();
+        assert_ne!(repo.jj_resolve_revision("@").unwrap(), id);
+        assert_eq!(workspace_command(&repo, &["file", "show", "-r", &id, "example"]).unwrap(), "one");
+        assert!(repo.jj_resolve_revision("all()").is_err());
+    }
+
+    #[test]
+    fn agent_jj_registration_rejects_replacement() {
+        let (tmp, repo) = agent_repo();
+        let path = tmp.path().join("agent");
+        repo.jj_add_workspace("agent", &path, "@").unwrap();
+        assert!(repo.jj_verify_workspace("agent", &path).is_ok());
+        assert!(repo.jj_verify_workspace("agent", repo.root()).is_err());
     }
 
     #[test]

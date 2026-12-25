@@ -154,7 +154,7 @@ export interface SymbolLookupScope {
   /** Owning project root recorded on the task (`task.projectRoot`), if any. */
   taskProjectRoot?: string | null;
   /** Task isolation mode (`task.isolation`). */
-  isolation?: "local" | "worktree";
+  isolation?: "local" | "worktree" | "jjWorkspace";
   /** Open window's project root (`project.root`), if any. */
   windowRoot?: string | null;
   /** Member roots when the open window is a multi-project workspace. */
@@ -666,7 +666,7 @@ export function inTaskFolder(
   symbol: SymbolMatch,
   sourceRoot: string,
   cwd: string,
-  isolation?: "local" | "worktree",
+  isolation?: "local" | "worktree" | "jjWorkspace",
 ): SymbolMatch {
   const from = normalizeFolder(sourceRoot);
   const to = normalizeFolder(cwd);

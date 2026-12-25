@@ -31,6 +31,7 @@ function SessionOption({ label, onChange }: { label: string; onChange: (checked:
 
 export interface DeleteTasksChoice {
   removeWorktree: boolean;
+  discardJj?: boolean;
   deleteSession: boolean;
 }
 
@@ -39,37 +40,58 @@ export async function confirmDeleteTasks(tasks: readonly AgentTask[]): Promise<D
   const task = tasks[0]!;
   const multiple = tasks.length > 1;
   const worktree = tasks.some((t) => t.isolation === "worktree");
-  const message = multiple
-    ? tx`Delete ${tasks.length} agent tasks? Their branches and files outside worktrees are kept.`
-    : worktree
-      ? tx`Delete “${task.title}”? Its branch ${task.branch ?? ""} is kept.`
-      : tx`Delete “${task.title}”? Files it changed are kept.`;
+  const jj = tasks.some((t) => t.isolation === "jjWorkspace");
+  const message = jj
+    ? tx("Delete the selected tasks? Jujutsu changes are kept unless you choose to discard them.")
+    : multiple
+      ? tx`Delete ${tasks.length} agent tasks? Their branches and files outside worktrees are kept.`
+      : worktree
+        ? tx`Delete “${task.title}”? Its branch ${task.branch ?? ""} is kept.`
+        : tx`Delete “${task.title}”? Files it changed are kept.`;
   let deleteSession = false;
+  let discardJj = false;
   const r = await ask({
     title: multiple ? "Delete Agent Tasks" : "Delete Agent Task",
-    body: tasks.some(recordsSessions) ? (
-      <>
-        <div>{message}</div>
-        <SessionOption
-          label={
-            multiple
-              ? "Also move the agents' own session histories to the Trash"
-              : "Also move the agent's own session history to the Trash"
-          }
-          onChange={(checked) => (deleteSession = checked)}
-        />
-      </>
-    ) : (
-      message
-    ),
+    body:
+      jj || tasks.some(recordsSessions) ? (
+        <>
+          <div>{message}</div>
+          {jj && (
+            <SessionOption
+              label={tx("Discard unaccepted changes when removing task workspaces")}
+              onChange={(checked) => (discardJj = checked)}
+            />
+          )}
+          {tasks.some(recordsSessions) && (
+            <SessionOption
+              label={
+                multiple
+                  ? "Also move the agents' own session histories to the Trash"
+                  : "Also move the agent's own session history to the Trash"
+              }
+              onChange={(checked) => (deleteSession = checked)}
+            />
+          )}
+        </>
+      ) : (
+        message
+      ),
     icon: "warning",
-    checkbox: worktree
-      ? multiple
-        ? "Also remove their worktree folders"
-        : "Also remove its worktree folder"
-      : undefined,
-    checked: worktree,
+    checkbox: jj
+      ? "Remove task workspaces"
+      : worktree
+        ? multiple
+          ? "Also remove their worktree folders"
+          : "Also remove its worktree folder"
+        : undefined,
+    checked: worktree || jj,
     buttons: [{ id: "ok", label: "Delete", primary: true }],
   });
-  return r.button === "ok" ? { removeWorktree: worktree && r.checked, deleteSession } : null;
+  return r.button === "ok"
+    ? {
+        removeWorktree: (worktree || jj) && r.checked,
+        deleteSession,
+        ...(jj ? { discardJj: r.checked && discardJj } : {}),
+      }
+    : null;
 }

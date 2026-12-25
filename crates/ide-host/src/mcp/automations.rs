@@ -562,6 +562,7 @@ Never modifies OS login-service settings (`autoStartService`) or global approval
                 (Isolation::Worktree, Some(b)) => format!("worktree (base: {b})"),
                 (Isolation::Worktree, None) => "worktree".to_owned(),
                 (Isolation::Local, _) => "local checkout".to_owned(),
+                (Isolation::JjWorkspace, _) => "jj workspace".to_owned(),
             };
             let continuity_desc = match continuity {
                 AutomationContinuity::NewTask => "newTask",

@@ -204,7 +204,7 @@ describe("optimizePrompt", () => {
     });
     expect(request.prompt.text).toContain("add logout");
     expect(composerDraft("t1").text).toBe("Add a logout button to Settings and check the menu shows it.");
-    expect(backend.remove).toHaveBeenCalledWith("new", false, false);
+    expect(backend.remove).toHaveBeenCalledWith("new", false, false, false);
     expect(backend.cancel).not.toHaveBeenCalled();
     expect(backend.notify).not.toHaveBeenCalled();
   });
@@ -273,7 +273,7 @@ describe("optimizePrompt", () => {
     cancelOptimization("t1");
     await pending;
     expect(backend.cancel).toHaveBeenCalledWith("new", null);
-    expect(backend.remove).toHaveBeenCalledWith("new", false, false);
+    expect(backend.remove).toHaveBeenCalledWith("new", false, false, false);
     expect(backend.notify).not.toHaveBeenCalled();
     expect(composerDraft("t1").text).toBe("add logout");
   });
@@ -312,14 +312,14 @@ describe("optimizePrompt", () => {
     expect(backend.notify).toHaveBeenCalledWith(
       expect.objectContaining({ level: "error", body: "The agent did not reply with an optimized prompt" }),
     );
-    expect(backend.remove).toHaveBeenCalledWith("new", false, false);
+    expect(backend.remove).toHaveBeenCalledWith("new", false, false, false);
   });
 
   it("stops and removes a task that asks for permission", async () => {
     createdTask("needsInput");
     await optimizePrompt("t1");
     expect(backend.cancel).toHaveBeenCalledWith("new", null);
-    expect(backend.remove).toHaveBeenCalledWith("new", false, false);
+    expect(backend.remove).toHaveBeenCalledWith("new", false, false, false);
     expect(backend.notify).toHaveBeenCalledWith(
       expect.objectContaining({ level: "error", body: "The agent asked for permission to continue" }),
     );

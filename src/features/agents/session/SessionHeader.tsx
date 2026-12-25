@@ -42,7 +42,7 @@ export function SessionHeader({
   const project = useProject((s) => s.project);
   const projectRoot = task.projectRoot ?? project?.root ?? null;
   const projectName = project?.workspace && projectRoot ? basename(projectRoot) : project?.name;
-  const local = task.isolation !== "worktree";
+  const local = task.isolation === "local";
   const busy = isBusy(task.status);
   const rawBranch = local ? head : branchLabel(task.branch) || null;
   const [checkedOut, setCheckedOut] = useState<{ taskId: string; raw: string | null; branch: string } | null>(null);
@@ -95,7 +95,12 @@ export function SessionHeader({
             <span className={styles.factText}>{projectName}</span>
           </span>
         )}
-        {branch && (
+        {task.isolation === "jjWorkspace" && (
+          <span className={styles.fact} title={task.cwd}>
+            {task.base ?? task.cwd}
+          </span>
+        )}
+        {task.isolation !== "jjWorkspace" && branch && (
           <span className={clsx(styles.fact, local && styles.shownElsewhere)}>
             <AgentBranchPicker
               mode="checkout"
@@ -116,7 +121,7 @@ export function SessionHeader({
             />
           </span>
         )}
-        {!local && (
+        {task.isolation === "worktree" && (
           <button
             type="button"
             className={styles.statusChip}

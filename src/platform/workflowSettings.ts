@@ -120,7 +120,7 @@ export interface VcsSettingsValid {
   shelf: { removeApplied: boolean };
   issueNavigation: IssueLinkValid[];
   /** Directory Mappings: repository roots excluded from / added to the detected ones. */
-  mappings: { excluded: string[]; added: string[] };
+  mappings: { excluded: string[]; added: string[]; kinds?: Record<string, "git" | "jj"> };
   /** Settings › Version Control › Subversion (`ide-core::workflow_settings::SvnSettings`). */
   svn: {
     executable: string;
@@ -620,6 +620,15 @@ export function validateVcs(raw: unknown): VcsSettingsValid {
     mappings: {
       excluded: strings(obj(v.mappings).excluded, d.mappings.excluded),
       added: strings(obj(v.mappings).added, d.mappings.added),
+      ...(obj(v.mappings).kinds
+        ? {
+            kinds: Object.fromEntries(
+              Object.entries(obj(obj(v.mappings).kinds)).filter(
+                (entry): entry is [string, "git" | "jj"] => entry[1] === "git" || entry[1] === "jj",
+              ),
+            ),
+          }
+        : {}),
     },
     svn: {
       executable: text(obj(v.svn).executable, d.svn.executable),

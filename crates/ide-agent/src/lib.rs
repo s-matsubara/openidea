@@ -22,6 +22,7 @@ mod frontmatter;
 mod handoff;
 pub mod hermes;
 mod images;
+mod jj_workspace;
 pub mod machines;
 pub mod mcp;
 pub mod mcp_registry;
@@ -2308,6 +2309,7 @@ impl AgentManager {
         let now = now_ms();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let task = AgentTask {
+            jj_state: None,
             expired_checkpoints: None,
             previous_agents: Box::default(),
             project_root: Some(IpcPath(root)),
@@ -2418,6 +2420,7 @@ impl AgentManager {
         // The host names the fork's session id for claude; codex and Copilot assign their own.
         let target = (provider == "claude").then(|| uuid::Uuid::new_v4().to_string());
         let task = AgentTask {
+            jj_state: None,
             expired_checkpoints: None,
             previous_agents: Box::default(),
             project_root: Some(IpcPath(root)),
@@ -2548,7 +2551,14 @@ impl AgentManager {
         let project_root = Some(IpcPath(root.clone()));
         let id = uuid::Uuid::new_v4().simple().to_string();
         let scratch = seat.as_ref().is_some_and(|s| s.workspace == swarm::SwarmWorkspace::Scratch);
+        let mut jj_state = None;
         let (cwd, branch, base, base_commit, snapshot) = match req.isolation {
+            Isolation::JjWorkspace => {
+                let state = self.prepare_jj(root.clone(), id.clone(), req.base, req.worktree_path).await?;
+                let entry = jj_workspace::setup(&state);
+                jj_state = Some(Box::new(state));
+                entry
+            }
             Isolation::Local if scratch => {
                 let cwd = self.shared.paths.store_dir.join("scratch").join(&id);
                 tokio::fs::create_dir_all(&cwd).await?;
@@ -2677,6 +2687,7 @@ impl AgentManager {
         };
         let before = snapshot.before;
         let task = AgentTask {
+            jj_state,
             expired_checkpoints: None,
             previous_agents: Box::default(),
             project_root,
@@ -2811,6 +2822,23 @@ impl AgentManager {
         let project_root = Some(IpcPath(root.clone()));
 
         let pinned_worktree_base = match req.isolation {
+            Isolation::JjWorkspace => {
+                if req.judge.is_some() {
+                    return Err(IdeError::invalid("Automatic evaluation requires Git"));
+                }
+                let path = root.clone();
+                let rev = req.base.clone().unwrap_or_else(|| "@".to_owned());
+                let check = self.shared.repo_trust.read().clone();
+                let base = blocking(move || {
+                    let repo = Repo::discover(&path)?.ok_or_else(|| IdeError::invalid("Missing repository"))?;
+                    if check.is_some_and(|check| !check(repo.root())) {
+                        return Err(IdeError::invalid("Repository is not trusted"));
+                    }
+                    jj_workspace::revision(&path, &rev)
+                })
+                .await?;
+                Some((base.clone(), base))
+            }
             Isolation::Worktree => {
                 if !git_enabled(&self.shared) {
                     return Err(IdeError::invalid(
@@ -2857,6 +2885,7 @@ impl AgentManager {
         let is_multi = req.targets.len() > 1 || req.judge.is_some();
 
         struct PreparedAttempt {
+            jj_state: Option<Box<JjState>>,
             orig_index: u32,
             id: String,
             spec: provider::ProviderSpec,
@@ -2878,7 +2907,16 @@ impl AgentManager {
             req.targets.into_iter().zip(resolved_specs).zip(configs.into_iter().zip(disambiguators)).enumerate()
         {
             let id = uuid::Uuid::new_v4().simple().to_string();
+            let mut jj_state = None;
             let setup = match req.isolation {
+                Isolation::JjWorkspace => {
+                    let pinned = pinned_worktree_base.as_ref().map(|(_, id)| id.clone());
+                    self.prepare_jj(root.clone(), id.clone(), pinned, None).await.map(|state| {
+                        let entry = jj_workspace::setup(&state);
+                        jj_state = Some(Box::new(state));
+                        entry
+                    })
+                }
                 Isolation::Worktree => {
                     let (base_label, commit_sha) = pinned_worktree_base.as_ref().expect("resolved above").clone();
                     let dir = self.shared.paths.worktrees_dir.clone();
@@ -2937,6 +2975,7 @@ impl AgentManager {
             };
             let before = snapshot.before;
             prepared.push(PreparedAttempt {
+                jj_state,
                 orig_index: i as u32,
                 id,
                 spec,
@@ -2975,6 +3014,7 @@ impl AgentManager {
                 })
             });
             let task = AgentTask {
+                jj_state: item.jj_state,
                 expired_checkpoints: None,
                 previous_agents: Box::default(),
                 project_root: project_root.clone(),
@@ -3108,6 +3148,9 @@ impl AgentManager {
         task.state.lock().require_interactive()?;
         task.verify_worktree_cwd_confined()?;
         let prompt = clean(prompt).ok_or_else(|| IdeError::invalid("empty message"))?;
+        if let Some(state) = task.jj_state() {
+            blocking(move || jj_workspace::verify(&state)).await?;
+        }
         if let Some(provider) = &prompt.target_provider
             && self.shared.spec(provider).is_none()
         {
@@ -4896,6 +4939,16 @@ impl AgentManager {
     /// `delete_session`: also moves what the agent's own CLI keeps of the session (Claude Code,
     /// Codex and Copilot transcripts) to the trash, unless another task holds the same session.
     pub async fn delete(&self, id: &str, remove_worktree: bool, delete_session: bool) -> IdeResult<()> {
+        self.delete_with_discard(id, remove_worktree, delete_session, false).await
+    }
+
+    pub async fn delete_with_discard(
+        &self,
+        id: &str,
+        remove_worktree: bool,
+        delete_session: bool,
+        discard: bool,
+    ) -> IdeResult<()> {
         if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
             return Err(IdeError::invalid("invalid agent task id"));
         }
@@ -4907,6 +4960,19 @@ impl AgentManager {
             self.forget(id);
             return Ok(());
         };
+        if remove_worktree && let Some(state) = task.jj_state() {
+            if task.state.lock().busy
+                || self
+                    .tasks
+                    .read()
+                    .iter()
+                    .any(|(other, t)| other != id && t.state.lock().task.cwd == state.workspace_root)
+            {
+                return Err(IdeError::invalid("Workspace is in use"));
+            }
+            let id = id.to_owned();
+            blocking(move || jj_workspace::remove(&state, &id, discard)).await?;
+        }
         let live = task.kill();
         let (isolation, cwd, root, provider, session, deleted_batch_id) = {
             let s = task.state.lock();
@@ -5040,7 +5106,30 @@ impl AgentManager {
     }
 
     /// Files the task changed since it started.
+    async fn prepare_jj(
+        &self,
+        root: PathBuf,
+        id: String,
+        base: Option<String>,
+        reuse: Option<IpcPath>,
+    ) -> IdeResult<JjState> {
+        let dir = self.shared.paths.worktrees_dir.clone();
+        let check = self.shared.repo_trust.read().clone();
+        blocking(move || {
+            let repo = Repo::discover(&root)?.ok_or_else(|| IdeError::invalid("Missing repository"))?;
+            if check.is_some_and(|check| !check(repo.root())) {
+                return Err(IdeError::invalid("Repository is not trusted"));
+            }
+            let base = jj_workspace::revision(&root, base.as_deref().unwrap_or("@"))?;
+            jj_workspace::create(&root, &dir, &id, &base, reuse.as_ref().map(|p| p.0.as_path()))
+        })
+        .await
+    }
+
     pub async fn changes(&self, id: &str) -> IdeResult<Vec<AgentChange>> {
+        if let Some(state) = self.task(id)?.jj_state() {
+            return blocking(move || jj_workspace::changes(&state, false)).await;
+        }
         self.shared
             .change_flights
             .read(id, async {
@@ -5060,6 +5149,9 @@ impl AgentManager {
     /// The task's uncommitted changes and, for a worktree task, the commits made since it
     /// started (newest first). Both are read against the same `HEAD`.
     pub async fn grouped_changes(&self, id: &str) -> IdeResult<AgentChanges> {
+        if let Some(state) = self.task(id)?.jj_state() {
+            return blocking(move || jj_workspace::grouped(&state)).await;
+        }
         self.shared
             .grouped_flights
             .read(id, async {
@@ -5084,6 +5176,9 @@ impl AgentManager {
     /// The files the task's last turn changed, against the checkout as it started (while a
     /// turn runs: that turn's so far). None before the task's first turn.
     pub async fn turn_changes(&self, id: &str) -> IdeResult<Vec<AgentChange>> {
+        if let Some(state) = self.task(id)?.jj_state() {
+            return blocking(move || jj_workspace::changes(&state, true)).await;
+        }
         self.shared
             .turn_flights
             .read(id, async {
@@ -5111,6 +5206,13 @@ impl AgentManager {
     /// started, in `HEAD`, or when the last turn started.
     pub async fn base_text(&self, id: &str, path: PathBuf, view: AgentChangesView) -> IdeResult<Option<String>> {
         let task = self.task(id)?;
+        if let Some(state) = task.jj_state() {
+            return blocking(move || {
+                let rel = worktree::rel_in(&state.workspace_root.0, &path)?;
+                jj_workspace::read(&state, view == AgentChangesView::LastTurn, &rel)
+            })
+            .await;
+        }
         if view == AgentChangesView::LastTurn {
             let (cwd, turn, dir) = task.last_turn();
             let Some(turn) = turn else { return Ok(None) };
@@ -5263,6 +5365,10 @@ impl AgentManager {
         if task.state.lock().busy {
             return Err(IdeError::invalid("the agent is working: stop it before rolling back its changes"));
         }
+        if let Some(state) = task.jj_state() {
+            return blocking(move || jj_workspace::restore(&state, view == AgentChangesView::LastTurn, rel_paths))
+                .await;
+        }
         if view == AgentChangesView::LastTurn {
             return self.rollback_turn(&task, rel_paths).await;
         }
@@ -5370,6 +5476,21 @@ impl AgentManager {
         if task.state.lock().busy {
             return Err(IdeError::invalid("the agent is working: stop it before accepting its changes"));
         }
+        if let Some(mut state) = task.jj_state() {
+            let (state, result) = blocking(move || {
+                let result = jj_workspace::adopt(&mut state, rel_paths)?;
+                Ok((state, result))
+            })
+            .await?;
+            {
+                let mut s = task.state.lock();
+                s.task.applied = state.adoption.is_some();
+                s.task.jj_state = Some(state);
+            }
+            task.persist();
+            task.emit_task();
+            return Ok(result);
+        }
         let (isolation, is_judge, cwd, base, root, before, prev_applied) = {
             let s = task.state.lock();
             (
@@ -5455,6 +5576,21 @@ impl AgentManager {
         let task = self.task(id)?;
         if task.state.lock().busy {
             return Err(IdeError::invalid("the agent is working: stop it before reverting accepted changes"));
+        }
+        if let Some(mut state) = task.jj_state() {
+            let (state, result) = blocking(move || {
+                let result = jj_workspace::undo(&mut state)?;
+                Ok((state, result))
+            })
+            .await?;
+            {
+                let mut s = task.state.lock();
+                s.task.applied = state.adoption.is_some();
+                s.task.jj_state = Some(state);
+            }
+            task.persist();
+            task.emit_task();
+            return Ok(result);
         }
         let (isolation, root, applied) = {
             let s = task.state.lock();
@@ -5900,7 +6036,8 @@ impl Task {
             pending.retained_service_tier = wanted.iter().find(|c| c.id == "service_tier").cloned();
         }
         let applied_files = file.applied_files;
-        task.applied = !applied_files.is_empty();
+        task.applied =
+            task.jj_state.as_ref().map_or_else(|| !applied_files.is_empty(), |state| state.adoption.is_some());
         Arc::new(Self {
             id: task.id.clone(),
             instance_id: NEXT_TASK_INSTANCE.fetch_add(1, Ordering::Relaxed),
@@ -5974,6 +6111,10 @@ impl Task {
     }
 
     /// The files already changed when the task started, and the files its turns changed.
+    fn jj_state(&self) -> Option<Box<JjState>> {
+        self.state.lock().task.jj_state.clone()
+    }
+
     fn attribution(&self) -> (Arc<Snapshot>, Option<Arc<BTreeSet<String>>>) {
         let s = self.state.lock();
         (s.before.clone(), s.touched.clone())
@@ -6187,6 +6328,7 @@ impl Task {
         let s = self.state.lock();
         let cwd = s.task.cwd.0.clone();
         match s.task.isolation {
+            Isolation::JjWorkspace => worktree::TaskBase::Local { cwd, start: s.task.base_commit.clone() },
             Isolation::Local => worktree::TaskBase::Local { cwd, start: s.task.base_commit.clone() },
             Isolation::Worktree => {
                 worktree::TaskBase::Worktree { cwd, base: s.task.base_commit.clone().unwrap_or_else(|| "HEAD".into()) }
@@ -6967,7 +7109,23 @@ impl Task {
                 self.state.lock().active_scheduled_turn = None;
                 return;
             }
-            self.checkout_before_turn(epoch).await;
+            if let Some(state) = self.jj_state() {
+                match blocking(move || {
+                    jj_workspace::verify(&state)?;
+                    jj_workspace::revision(&state.workspace_root.0, "@")
+                })
+                .await
+                {
+                    Ok(start) => {
+                        if let Some(s) = self.state.lock().task.jj_state.as_mut() {
+                            s.turn_start = Some(start)
+                        }
+                    }
+                    Err(e) => return self.fail(Failure::from(e.to_string()), epoch),
+                }
+            } else {
+                self.checkout_before_turn(epoch).await;
+            }
             if self.shared.shut_down_since(epoch) {
                 return;
             }
@@ -10845,6 +11003,7 @@ async fn start_judge_task(
 
     let now = now_ms();
     let task = AgentTask {
+        jj_state: None,
         expired_checkpoints: None,
         previous_agents: Box::default(),
         project_root: Some(IpcPath(root)),

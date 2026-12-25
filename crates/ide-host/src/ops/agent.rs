@@ -819,6 +819,17 @@ pub async fn agent_fork_session(
     blocking(move || agents.fork_session(&provider, &session_id, std::path::Path::new(&cwd))).await
 }
 
+fn validate_isolation(isolation: ide_agent::Isolation, kind: Option<ide_vcs::VcsKind>) -> IdeResult<()> {
+    use ide_agent::Isolation;
+    use ide_vcs::VcsKind;
+    match (isolation, kind) {
+        (Isolation::Local, _)
+        | (Isolation::Worktree, Some(VcsKind::Git))
+        | (Isolation::JjWorkspace, Some(VcsKind::Jj)) => Ok(()),
+        _ => Err(IdeError::invalid("Directory Mappings changed. Select a valid isolation mode and retry.")),
+    }
+}
+
 #[command(trust = trusted)]
 pub async fn agent_create(host: &Host, window: &str, request: NewAgentTask) -> IdeResult<AgentTask> {
     host.require_trust(window)?;
@@ -829,6 +840,10 @@ pub async fn agent_create(host: &Host, window: &str, request: NewAgentTask) -> I
     request.project_root = Some(IpcPath(
         host.blocking(move || validate_project_root(&root, requested.as_ref().map(|p| p.0.as_path()))).await?,
     ));
+    validate_isolation(
+        request.isolation,
+        request.project_root.as_ref().and_then(|root| project.repos.read().for_path(&root.0).map(|repo| repo.kind())),
+    )?;
     project.agents.create(request).await
 }
 
@@ -842,6 +857,10 @@ pub async fn agent_create_batch(host: &Host, window: &str, request: NewAgentBatc
     request.project_root = Some(IpcPath(
         host.blocking(move || validate_project_root(&root, requested.as_ref().map(|p| p.0.as_path()))).await?,
     ));
+    validate_isolation(
+        request.isolation,
+        request.project_root.as_ref().and_then(|root| project.repos.read().for_path(&root.0).map(|repo| repo.kind())),
+    )?;
     project.agents.create_batch(request).await
 }
 
@@ -1227,14 +1246,18 @@ pub async fn agent_delete(
     task: String,
     remove_worktree: bool,
     delete_session: Option<bool>,
+    discard_jj: Option<bool>,
 ) -> IdeResult<()> {
     host.require_trust_if_project(window)?;
     let delete_session = delete_session.unwrap_or(false);
     match host.automations.authorized_local_manager(host, window, &task, true)? {
-        Some(mgr) => mgr.delete(&task, remove_worktree, delete_session).await,
+        Some(mgr) => mgr.delete_with_discard(&task, remove_worktree, delete_session, discard_jj.unwrap_or(false)).await,
         None => {
             host.require_trust(window)?;
-            host.project(window)?.agents.delete(&task, remove_worktree, delete_session).await
+            host.project(window)?
+                .agents
+                .delete_with_discard(&task, remove_worktree, delete_session, discard_jj.unwrap_or(false))
+                .await
         }
     }
 }
@@ -3052,6 +3075,15 @@ pub async fn agent_session_schedule_delete(host: &std::sync::Arc<Host>, window: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_jj_rejects_stale_isolation() {
+        use ide_agent::Isolation;
+        use ide_vcs::VcsKind;
+        assert!(super::validate_isolation(Isolation::Worktree, Some(VcsKind::Jj)).is_err());
+        assert!(super::validate_isolation(Isolation::JjWorkspace, Some(VcsKind::Git)).is_err());
+        assert!(super::validate_isolation(Isolation::JjWorkspace, None).is_err());
+        assert!(super::validate_isolation(Isolation::JjWorkspace, Some(VcsKind::Jj)).is_ok());
+    }
     use super::*;
 
     #[test]

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { iconMarkup } from "@/ui";
 
@@ -62,6 +62,24 @@ describe("Directory Mappings for a folder with both .git and .svn", () => {
   const saved = useSettingsDialog.getState();
   afterEach(() => useSettingsDialog.setState(saved));
 
+  it("stages Git and Jujutsu independently from exclusion on a colocated root", async () => {
+    vi.mocked(commands.vcsDetectedRoots).mockResolvedValueOnce({
+      status: "ok",
+      data: [{ root: "/p", kind: "jj", colocated_git: true }],
+    });
+    vi.mocked(commands.vcsRoots).mockResolvedValueOnce({ status: "ok", data: [{ root: "/p", kind: "jj" }] } as never);
+    const Mappings = VCS_PAGES.find((page) => page.id === "vcs.mappings")!.component!;
+    render(<Mappings />);
+    const button = await screen.findByRole("button", { name: "VCS of <Project>" });
+    fireEvent.click(button);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Git", "Jujutsu (jj)", "<none>"]);
+    fireEvent.click(screen.getByRole("option", { name: "Git" }));
+    expect(staged()).toMatchObject({ kinds: { ".": "git" }, excluded: [] });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("option", { name: "Jujutsu (jj)" }));
+    expect(staged()).toMatchObject({ kinds: { ".": "jj" }, excluded: [] });
+  });
+
   it("offers Git or Subversion, and Subversion keeps the folder mapped", async () => {
     vi.mocked(commands.vcsDetectedRoots).mockResolvedValue({
       status: "ok",
@@ -85,6 +103,7 @@ describe("Directory Mappings for a folder with both .git and .svn", () => {
     const Mappings = VCS_PAGES.find((page) => page.id === "vcs.mappings")!.component!;
     render(<Mappings />);
     const vcs = await screen.findByRole("button", { name: "VCS of legacy" });
+    await waitFor(() => expect(commands.fsEntryKind).toHaveBeenCalledWith("/p/legacy/.svn"));
     fireEvent.click(vcs);
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Git", "Subversion"]);
     fireEvent.click(screen.getByRole("option", { name: "Subversion" }));

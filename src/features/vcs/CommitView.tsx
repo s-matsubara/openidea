@@ -278,6 +278,7 @@ export function CommitTabs() {
 }
 
 export function CommitToolWindow() {
+  const excluded = useWorkflowSettings((s) => s.vcs.mappings.excluded.length > 0);
   const project = useVcs((s) => s.root);
   const jj = useVcs((s) => s.jjRoots.length > 0);
   const available = useVcs((s) => s.available);
@@ -290,7 +291,7 @@ export function CommitToolWindow() {
   if (!available && !jj)
     return (
       <EmptyState icon="commit" title="Version control is not configured">
-        <T>Open a Git repository to commit changes.</T>
+        {excluded ? <T>Select a repository in Directory Mappings.</T> : <T>Open a Git repository to commit changes.</T>}
       </EmptyState>
     );
   return (

@@ -262,7 +262,19 @@ impl Repos {
     /// files stay in the project) and those at `added` roots join, the primary one being the
     /// repository of `project_root` if it remains.
     pub fn mapped(&self, excluded: &[PathBuf], added: &[PathBuf], project_root: &Path) -> Self {
-        let same = |a: &Path, b: &Path| a == b || dunce::canonicalize(a).ok() == dunce::canonicalize(b).ok();
+        self.mapped_with_choices(excluded, added, project_root, &Default::default())
+    }
+
+    pub fn mapped_with_choices(
+        &self,
+        excluded: &[PathBuf],
+        added: &[PathBuf],
+        project_root: &Path,
+        choices: &std::collections::BTreeMap<PathBuf, ide_core::settings::MappingKind>,
+    ) -> Self {
+        let same = |a: &Path, b: &Path| {
+            a == b || dunce::canonicalize(a).is_ok_and(|path| dunce::canonicalize(b).is_ok_and(|other| path == other))
+        };
         let mut repos: Vec<Arc<Repo>> =
             self.repos.iter().filter(|r| !excluded.iter().any(|e| same(e, r.root()))).cloned().collect();
         for root in added {
@@ -273,6 +285,15 @@ impl Repos {
                 Ok(Some(r)) if same(r.root(), root) => repos.push(Arc::new(r)),
                 Ok(_) => tracing::debug!("mapped directory {} is not a git root", root.display()),
                 Err(e) => tracing::debug!("mapped directory {}: {}", root.display(), e.message),
+            }
+        }
+        for (path, kind) in choices {
+            if *kind == ide_core::settings::MappingKind::Git
+                && let Some(slot) = repos.iter_mut().find(|r| same(path, r.root()) && r.kind() == crate::VcsKind::Jj)
+                && let Ok(Some(git)) = Repo::discover_git(slot.root())
+                && same(slot.root(), git.root())
+            {
+                *slot = Arc::new(git);
             }
         }
         repos.sort_by(|a, b| a.root().cmp(b.root()));
@@ -1030,6 +1051,21 @@ mod tests {
         let found: Vec<&Path> = unignored.all().iter().map(|r| r.root()).collect();
         assert!(!found.contains(&workspace.join("api-wt").as_path()), "{found:?}");
         assert!(found.contains(&workspace.join("api").as_path()), "{found:?}");
+    }
+
+    #[test]
+    fn agent_jj_mapping_uses_explicit_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        git_init(&root);
+        std::fs::create_dir(root.join(".jj")).unwrap();
+        let choices = [(root.clone(), ide_core::settings::MappingKind::Git)].into_iter().collect();
+        let roots = Repos::discover(&root, &|_| false).unwrap();
+        let selected = roots.mapped_with_choices(&[], &[], &root, &choices);
+        let git = selected.at_root(&root).unwrap();
+        assert_eq!(git.kind(), crate::VcsKind::Git);
+        assert!(git.require_git().is_ok());
+        assert!(roots.mapped_with_choices(std::slice::from_ref(&root), &[], &root, &choices).at_root(&root).is_none());
     }
 
     #[test]

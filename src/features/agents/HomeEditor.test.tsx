@@ -10,6 +10,8 @@ import { HOME, disconnect, savedDraft, updateComposer, useAgents } from "./store
 const backend = vi.hoisted(() => ({
   providers: [] as AgentProvider[],
   create: vi.fn(),
+  roots: vi.fn(),
+  batch: vi.fn(),
   probe: vi.fn(),
   saveCustom: vi.fn(),
   hermesProfiles: [] as { name: string; label: string }[],
@@ -32,6 +34,9 @@ vi.mock("@/platform/ipc", async (original) => ({
       }),
     agentProbe: (provider: string, refresh: boolean) => backend.probe(provider, refresh),
     vcsBranchInfo: () => ok({ head: "main" }),
+    vcsRoots: () => backend.roots(),
+    agentCreateBatch: (request: unknown) => backend.batch(request),
+    vcsJjWorkspaces: () => ok([]),
     vcsBranches: () => ok(backend.branches),
     agentCreate: (req: NewAgentTask) => backend.create(req),
     agentHermesProfiles: () => ok(backend.hermesProfiles),
@@ -62,6 +67,7 @@ beforeEach(() => {
   disconnect();
   closeAutomationDialog();
   backend.branches = [];
+  backend.roots.mockReset().mockImplementation(() => ok([{ root: useProject.getState().project?.root, kind: "git" }]));
   backend.create.mockReset().mockImplementation((req: NewAgentTask) => ok({ id: "new", config: req.config }));
   backend.probe.mockReset().mockImplementation(() => ok(null));
   backend.providers = [
@@ -91,6 +97,36 @@ beforeEach(() => {
   ];
   useAgents.setState({ providers: backend.providers, draft: savedDraft({ provider: "fake", config: {} }) });
   updateComposer(HOME, { text: "Check the project" });
+});
+
+it("offers a separate jj workspace for each comparison attempt", async () => {
+  const previous = useProject.getState().project;
+  try {
+    useProject.setState({ project: { root: "/jj", name: "jj", trusted: true, isGit: false } as ProjectInfo });
+    backend.roots.mockImplementation(() => ok([{ root: "/jj", kind: "jj" }]));
+    backend.batch.mockImplementation(() => ok({ batchId: "jj", tasks: [], failures: [] }));
+    useAgents.setState({
+      draft: {
+        ...useAgents.getState().draft,
+        isolation: "worktree",
+        compareTargets: [
+          { id: "a", provider: "fake", config: {} },
+          { id: "b", provider: "fake", config: {} },
+        ],
+      },
+    });
+    render(<HomeEditor />);
+    expect(await screen.findByRole("button", { name: "Isolation" })).toHaveTextContent("Jujutsu");
+    fireEvent.change(screen.getByPlaceholderText("@"), { target: { value: "@-" } });
+    fireEvent.click(screen.getByRole("button", { name: /Run 2 Attempts/ }));
+    await waitFor(() =>
+      expect(backend.batch).toHaveBeenCalledWith(
+        expect.objectContaining({ isolation: "jjWorkspace", base: "@-", judge: null }),
+      ),
+    );
+  } finally {
+    useProject.setState({ project: previous });
+  }
 });
 
 const modelButton = () => screen.getByRole("button", { name: "Model" });

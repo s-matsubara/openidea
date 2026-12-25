@@ -413,7 +413,7 @@ fn quoted_against_globbing(arg: &str) -> Option<String> {
 
 /// Builds a `git` command with the environment every invocation needs.
 pub(crate) fn command(root: &Path) -> IdeResult<Command> {
-    if crate::repo::jj_root(root).is_some() {
+    if crate::repo::jj_root(root).is_some() && !crate::mapped_git(root) {
         return Err(IdeError::unavailable("Git commands are disabled inside Jujutsu repositories"));
     }
     command_with_transport(root, false)

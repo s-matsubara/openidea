@@ -2119,7 +2119,7 @@ fn apply_repository_scan(
     let mappings = &settings.effective().vcs.mappings;
     let resolve = |list: &[String]| -> Vec<PathBuf> { list.iter().map(|p| VcsMappings::resolve(root, p)).collect() };
     let found = found
-        .mapped(&resolve(&mappings.excluded), &resolve(&mappings.added), root)
+        .mapped_with_choices(&resolve(&mappings.excluded), &resolve(&mappings.added), root, &mappings.choices(root))
         .with_git_enabled(settings.effective().vcs.git.enabled, root);
     if retried.swap(false, Ordering::AcqRel)
         || found.all().iter().map(|r| (r.root(), r.kind())).ne(current.all().iter().map(|r| (r.root(), r.kind())))

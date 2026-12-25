@@ -7,6 +7,7 @@ import type { AgentChange, AgentCommit, AgentTask } from "@/bindings";
 import { CombinedDiffView, type CombinedDiffHandle, type CombinedDiffItem } from "@/features/vcs/CombinedDiff";
 import { commitFileDiffData, diffInput, openDiff, withChain, type DiffData } from "@/features/vcs/diffInput";
 import { repositoryPath } from "@/features/vcs/repositoryPaths";
+import { jjFileDiffData } from "@/features/vcs/jjDiffInput";
 import { tx } from "@/platform/i18n";
 import { call, commands, onIdeEvent } from "@/platform/ipc";
 import { isSameOrInside } from "@/platform/paths";
@@ -81,7 +82,7 @@ const KIND_COLOR: Partial<Record<AgentChange["kind"], string>> = {
 export function useTaskChanges(id: string) {
   // Grouping needs commits of the task's own: local checkouts keep the flat list.
   const isolation = useAgents((s) => s.tasks.get(id)?.isolation);
-  const grouped = useChangesOptions((s) => s.groupByCommit) && isolation === "worktree";
+  const grouped = useChangesOptions((s) => s.groupByCommit) && !!isolation && isolation !== "local";
   const sinceStart = useAgents((s) => s.changes.get(id));
   const review = useAgents((s) => s.groupedChanges.get(id));
   const changes = (grouped ? review?.uncommitted : sinceStart) ?? null;
@@ -289,7 +290,7 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
               ? tx(
                   "They go back to how they were when the last turn started. Edits of yours made to them since then are lost too.",
                 )
-              : grouped
+              : grouped && task.isolation !== "jjWorkspace"
                 ? tx("They go back to the last commit; changes made after it are lost.")
                 : task.isolation === "worktree"
                   ? tx("They go back to how they were when the task started, in the task's worktree.")
@@ -338,7 +339,11 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
               ? tx`Copy the changes to ${name} into the local checkout?`
               : tx`Copy the changes to ${count} files into the local checkout?`}
           </p>
-          <p>{tx("They land uncommitted. Files you changed yourself since the task started are left alone.")}</p>
+          <p>
+            {task.isolation === "jjWorkspace"
+              ? tx("The selected changes will follow your current Jujutsu change.")
+              : tx("They land uncommitted. Files you changed yourself since the task started are left alone.")}
+          </p>
         </>
       ),
       ok: "Accept",
@@ -370,10 +375,10 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
     }
   };
   // Running, the task is published again with every token count: its diffs only need these fields.
-  const { id: taskId, base, isolation, branch, cwd } = task;
+  const { id: taskId, base, isolation, branch, cwd, projectRoot } = task;
   const diffTask = useMemo(
-    () => ({ id: taskId, base, isolation, branch, cwd }),
-    [taskId, base, isolation, branch, cwd],
+    () => ({ id: taskId, base, isolation, branch, cwd, projectRoot }),
+    [taskId, base, isolation, branch, cwd, projectRoot],
   );
   const items = useDiffItems(diffTask, rows, grouped, scope);
   const diff = useRef<CombinedDiffHandle>(null);
@@ -521,7 +526,7 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
                   <T>Since the last turn started</T>
                 ) : (
                   <>
-                    <T>vs</T> {grouped ? "HEAD" : (head ?? task.base)}
+                    <T>vs</T> {task.isolation === "jjWorkspace" ? task.base : grouped ? "HEAD" : (head ?? task.base)}
                   </>
                 )}
                 {changes && changes.length > 0 && (
@@ -536,7 +541,7 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
         }
         toolbarEnd={
           <>
-            {task.isolation === "worktree" && (
+            {task.isolation !== "local" && (
               <>
                 <IconButton
                   size="small"
@@ -594,7 +599,7 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
               onClick={() => void rollback()}
             />
             <IconButton icon="refresh" title="Refresh" size="small" onClick={() => void refreshChanges(task.id)} />
-            {task.isolation === "worktree" && scope === "task" && (
+            {task.isolation !== "local" && scope === "task" && (
               <IconButton
                 size="small"
                 icon="eye"
@@ -625,7 +630,7 @@ function TaskChanges({ task, tabKey }: { task: AgentTask; tabKey: string }) {
 }
 
 /** What a task's diffs are built from. */
-type DiffTask = Pick<AgentTask, "id" | "base" | "isolation" | "branch" | "cwd">;
+type DiffTask = Pick<AgentTask, "id" | "base" | "isolation" | "branch" | "cwd" | "projectRoot">;
 
 /** Key of the first file row at or under `row`: what the diff scrolls to for it. */
 function firstFile(row: ChangeRow): string | null {
@@ -666,29 +671,44 @@ function useDiffItems(
       if (grouped) await ensureTaskRepo(task);
       return Promise.all(
         files.map(async (row) => {
+          if (task.isolation === "jjWorkspace" && row.commit && task.projectRoot) {
+            const path = repositoryPath(task.projectRoot, row.change.relPath);
+            const pair = await call(commands.vcsJjHistoryFileDiff(task.projectRoot, path, row.commit.id));
+            return { key: row.key, data: jjFileDiffData(row.change.path, pair), detail: detail(row) };
+          }
           const data = row.commit
             ? commitFileDiff(task, row.commit, row.change)
-            : grouped
+            : grouped && task.isolation !== "jjWorkspace"
               ? uncommittedDiffData(task, row.change)
               : await changeDiffData(task, row.change.path, scope, row.change.kind);
           return { key: row.key, data, detail: detail(row) };
         }),
       );
     };
-    void build().then((next) => {
-      if (!live) return;
-      const kept = next.map((item) => {
-        const before = previous.current.get(item.key);
-        return before && diffInput(before.data).key === diffInput(item.data).key && before.detail === item.detail
-          ? before
-          : item;
+    void build()
+      .then((next) => {
+        if (!live) return;
+        const kept = next.map((item) => {
+          const before = previous.current.get(item.key);
+          return before && diffInput(before.data).key === diffInput(item.data).key && before.detail === item.detail
+            ? before
+            : item;
+        });
+        // Unchanged, the list keeps its array too: a new one renders every block again.
+        setItems((before) =>
+          before && before.length === kept.length && kept.every((item, i) => item === before[i]) ? before : kept,
+        );
+        previous.current = new Map(kept.map((item) => [item.key, item]));
+      })
+      .catch((error: unknown) => {
+        if (!live) return;
+        setItems([]);
+        notifications().notify({
+          level: "error",
+          title: task.cwd,
+          body: error instanceof Error ? error.message : String(error),
+        });
       });
-      // Unchanged, the list keeps its array too: a new one renders every block again.
-      setItems((before) =>
-        before && before.length === kept.length && kept.every((item, i) => item === before[i]) ? before : kept,
-      );
-      previous.current = new Map(kept.map((item) => [item.key, item]));
-    });
     return () => {
       live = false;
     };
@@ -1003,7 +1023,7 @@ export function ComparisonChangesView({
     verbatim: true,
   }));
 
-  const canPairwise = attempts.filter((a) => a.isolation === "worktree").length >= 2;
+  const canPairwise = attempts.filter((a) => a.isolation !== "local").length >= 2;
   const targetForAccept = mode === "pairwise" ? rightAttempt : activeAttempt;
   const targetChangesCount = targetForAccept ? (changesMap.get(targetForAccept.id)?.length ?? 0) : 0;
 
@@ -1100,7 +1120,7 @@ export function ComparisonChangesView({
         }
         toolbarEnd={
           <>
-            {targetForAccept && targetForAccept.isolation === "worktree" && (
+            {targetForAccept && targetForAccept.isolation !== "local" && (
               <>
                 {targetForAccept.applied ? (
                   <Button

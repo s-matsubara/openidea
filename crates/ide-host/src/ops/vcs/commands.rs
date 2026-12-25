@@ -670,6 +670,9 @@ fn keep_private(root: &Path) {
 pub struct DetectedVcsRoot {
     pub root: ide_core::IpcPath,
     pub kind: VcsKind,
+    #[serde(default)]
+    #[specta(optional)]
+    pub colocated_git: bool,
 }
 
 /// Directory Mappings: detected and manually added roots, including excluded repositories.
@@ -683,7 +686,13 @@ pub async fn vcs_detected_roots(host: &Host, window: &str, added: Vec<PathBuf>) 
             .with_git_enabled(project.git_enabled(), &project.root)
             .all()
             .iter()
-            .map(|r| DetectedVcsRoot { root: r.root().to_path_buf().into(), kind: r.kind() })
+            .map(|r| DetectedVcsRoot {
+                root: r.root().to_path_buf().into(),
+                kind: r.kind(),
+                colocated_git: r.kind() == VcsKind::Jj
+                    && project.git_enabled()
+                    && ide_vcs::Repo::discover_git(r.root()).ok().flatten().is_some_and(|git| git.root() == r.root()),
+            })
             .collect())
     })
     .await

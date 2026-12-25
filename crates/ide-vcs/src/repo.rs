@@ -175,6 +175,7 @@ pub(crate) fn discover(path: &Path) -> IdeResult<Option<Repo>> {
             execution_allowed: std::sync::atomic::AtomicBool::new(false),
             stale: std::sync::atomic::AtomicBool::new(false),
             kind: crate::VcsKind::Jj,
+            explicit_git: false,
             git_executable: Default::default(),
             automatic_shelf: Default::default(),
             ref_decorations: Default::default(),
@@ -193,6 +194,10 @@ pub(crate) fn discover(path: &Path) -> IdeResult<Option<Repo>> {
             mailmap_dirty: std::sync::atomic::AtomicBool::new(true),
         }));
     }
+    discover_git(start, false)
+}
+
+pub(crate) fn discover_git(start: &Path, explicit_git: bool) -> IdeResult<Option<Repo>> {
     let found = match gix::discover::upwards(start) {
         Ok((found, _trust)) => found,
         Err(e) => {
@@ -227,6 +232,7 @@ pub(crate) fn discover(path: &Path) -> IdeResult<Option<Repo>> {
     Ok(Some(Repo {
         execution_allowed: std::sync::atomic::AtomicBool::new(false),
         kind: crate::VcsKind::Git,
+        explicit_git,
         git_executable: std::sync::RwLock::new(crate::opening_git_executable()),
 
         root,

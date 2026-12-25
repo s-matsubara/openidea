@@ -1038,6 +1038,10 @@ export function installVcsStore(): () => void {
     const changed = [...e.created, ...e.modified, ...e.removed].filter((p) => !/(^|[/\\])\.git([/\\]|$)/.test(p));
     if (changed.length) schedulePathsRefresh(changed, 250);
   });
+  const offMappings = onWorkflowSettingsChange(
+    (s) => JSON.stringify(s.vcs.mappings),
+    () => scheduleRefresh(0),
+  );
   const offSettings = onWorkflowSettingsChange(
     (s) => s.vcs.showDirtyDirectories,
     (show) => {
@@ -1063,6 +1067,7 @@ export function installVcsStore(): () => void {
     setContext("vcsJjAvailable", false);
     offFetchContext();
 
+    offMappings();
     offSettings();
     if (typeof window !== "undefined") window.removeEventListener("focus", onWindowFocus);
     clearTimeout(timer);

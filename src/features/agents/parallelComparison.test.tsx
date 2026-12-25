@@ -64,6 +64,7 @@ vi.mock("@/platform/ipc", async (original) => {
         }),
       agentProbe: () => ok(null),
       agentHermesProfiles: () => ok([]),
+      vcsRoots: () => ok([{ root: "/repo", kind: "git" }]),
       vcsBranchInfo: () => ok({ head: "main", headCommit: "abc12345" }),
       vcsBranches: () => ok([{ name: "main", remote: false }]),
       vcsWorktrees: () => ok([]),

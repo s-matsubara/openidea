@@ -90,20 +90,44 @@ pub struct GithubSettings {
     pub account: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MappingKind {
+    Git,
+    Jj,
+}
+
 /// Directory Mappings on top of repository detection. Paths are relative to the project
 /// root (`.` for the root itself) or absolute outside it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VcsMappings {
+    /// Explicit choices for roots with both .git and .jj.
+    pub kinds: BTreeMap<String, MappingKind>,
     /// Detected repositories the IDE leaves alone: no Git or Commit integration, files stay.
     pub excluded: Vec<String>,
     /// Repository roots detection does not reach (outside the project, or deeper).
     pub added: Vec<String>,
 }
 
+#[test]
+fn agent_jj_mapping_roundtrip() {
+    let mut mappings: VcsMappings = serde_json::from_str("{}").unwrap();
+    assert!(mappings.is_empty());
+    mappings.kinds.insert(".".into(), MappingKind::Git);
+    assert!(!mappings.is_empty());
+    let saved = serde_json::to_value(&mappings).unwrap();
+    assert_eq!(saved["kinds"]["."], "git");
+    assert_eq!(serde_json::from_value::<VcsMappings>(saved).unwrap(), mappings);
+}
+
 impl VcsMappings {
+    pub fn choices(&self, project_root: &std::path::Path) -> BTreeMap<std::path::PathBuf, MappingKind> {
+        self.kinds.iter().map(|(key, kind)| (Self::resolve(project_root, key), *kind)).collect()
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.excluded.is_empty() && self.added.is_empty()
+        self.excluded.is_empty() && self.added.is_empty() && self.kinds.is_empty()
     }
 
     /// `path` resolved against `project_root`.

@@ -16,7 +16,7 @@ use std::time::{Duration, UNIX_EPOCH};
 static WORKTREE_REPO_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn repo_worktree_lock(canon_repo: &Path) -> Arc<Mutex<()>> {
+pub(crate) fn repo_worktree_lock(canon_repo: &Path) -> Arc<Mutex<()>> {
     WORKTREE_REPO_LOCKS.lock().entry(canon_repo.to_path_buf()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
 }
 
@@ -171,7 +171,12 @@ fn nested_changes(base: &Path, repos: &[Repo], touched: Option<&BTreeSet<String>
 }
 
 fn repo_at(path: &Path) -> IdeResult<Repo> {
-    discover(path)?.ok_or_else(|| IdeError::unavailable(format!("{} is not in a git repository", path.display())))
+    // These operations are specific to a Git worktree. The host validates the
+    // requested isolation against Directory Mappings before creation.
+    let repo = Repo::discover_git(path)?
+        .ok_or_else(|| IdeError::unavailable(format!("{} is not in a git repository", path.display())))?;
+    repo.set_execution_allowed(true);
+    Ok(repo)
 }
 
 /// The current branch (or commit when detached) and its commit.

@@ -1,4 +1,11 @@
 {
+  "The selected changes will follow your current Jujutsu change.": "所选更改将置于当前 Jujutsu 更改之后。",
+  "New Jujutsu workspace": "新建 Jujutsu 工作区",
+  "Jujutsu revision": "Jujutsu 修订版本",
+  "Select a repository in Directory Mappings.": "请在目录映射中选择仓库。",
+  "Delete the selected tasks? Jujutsu changes are kept unless you choose to discard them.": "删除所选任务？除非选择丢弃，否则保留 Jujutsu 更改。",
+  "Discard unaccepted changes when removing task workspaces": "移除任务工作区时丢弃未采纳的更改",
+  "Remove task workspaces": "移除任务工作区",
   "1 memory read": "读取记忆 1 次",
   "API key limit": "API 密钥限额",
   "Additional command line parameters": "附加命令行参数",

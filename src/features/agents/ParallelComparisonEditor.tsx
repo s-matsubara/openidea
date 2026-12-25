@@ -3,6 +3,7 @@
  * optional AI Judge scorecard, cross-worktree file-agreement matrix & pairwise diffs,
  * broadcast/scoped follow-ups, reversible Accept / Swap / Undo, and unchosen-attempt cleanup.
  */
+import { confirmDeleteTasks } from "./deleteTasksDialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import type { AgentConfigOption, AgentEntry, AgentTask } from "@/bindings";
@@ -150,7 +151,7 @@ function AttemptTile({
   const added = (changes ?? []).reduce((sum, c) => sum + c.added, 0);
   const removed = (changes ?? []).reduce((sum, c) => sum + c.removed, 0);
   const changeCount = changes?.length ?? 0;
-  const branch = task.isolation === "worktree" && task.branch ? branchLabel(task.branch) : null;
+  const branch = task.isolation !== "local" && task.branch ? branchLabel(task.branch) : null;
   const tileTooltip = [
     `#${index + 1} ${label}`,
     branch,
@@ -195,7 +196,7 @@ function AttemptTile({
               <span className={styles.removed}>{`-${removed}`}</span>
             </button>
           )}
-          {task.isolation === "worktree" &&
+          {task.isolation !== "local" &&
             (task.applied ? (
               <Button
                 variant="secondary"
@@ -382,7 +383,11 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
               ? tx`Revert ${fromLabel} and copy the changes from ${targetLabel} into the local checkout?`
               : tx`Copy the changes from ${targetLabel} into the local checkout?`}
           </p>
-          <p>{tx("They land uncommitted. Files you changed yourself are left alone.")}</p>
+          <p>
+            {target.isolation === "jjWorkspace"
+              ? tx("The selected changes will follow your current Jujutsu change.")
+              : tx("They land uncommitted. Files you changed yourself are left alone.")}
+          </p>
         </>
       ),
       ok: isSwap ? "Swap" : "Accept",
@@ -390,8 +395,9 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
     });
     if (!ok) return;
     try {
+      if (isSwap && acceptedTask && target.isolation === "jjWorkspace") await unacceptChanges(acceptedTask.id);
       const outcome =
-        isSwap && acceptedTask
+        isSwap && acceptedTask && target.isolation !== "jjWorkspace"
           ? await swapAcceptedChanges(acceptedTask.id, target.id, null)
           : await acceptChanges(target.id, null);
       const undo = [{ label: tx("Undo Accept"), run: () => void handleUnaccept(target) }];
@@ -449,21 +455,32 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
     const idleUnchosen = unchosen.filter((a) => !isBusy(a.status));
     if (!idleUnchosen.length) return;
     const hasWorktree = idleUnchosen.some((a) => a.isolation === "worktree");
-    const r = await confirmChecked({
-      title: acceptedTask ? "Clean Up Unchosen Attempts" : "Delete Comparison Attempts",
-      message: acceptedTask
-        ? tx`Delete ${idleUnchosen.length} unchosen attempts and keep ${attemptDisplayLabel(acceptedTask)}?`
-        : tx`Delete ${idleUnchosen.length} comparison attempts?`,
-      ok: "Delete",
-      icon: "warning",
-      checkbox: hasWorktree ? "Also remove their worktree folders" : undefined,
-      checked: hasWorktree,
-    });
+    const jj = idleUnchosen.some((a) => a.isolation === "jjWorkspace");
+    const choice = jj ? await confirmDeleteTasks(idleUnchosen) : null;
+    const r = jj
+      ? choice
+        ? { checked: choice.removeWorktree }
+        : null
+      : await confirmChecked({
+          title: acceptedTask ? "Clean Up Unchosen Attempts" : "Delete Comparison Attempts",
+          message: acceptedTask
+            ? tx`Delete ${idleUnchosen.length} unchosen attempts and keep ${attemptDisplayLabel(acceptedTask)}?`
+            : tx`Delete ${idleUnchosen.length} comparison attempts?`,
+          ok: "Delete",
+          icon: "warning",
+          checkbox: hasWorktree ? "Also remove their worktree folders" : undefined,
+          checked: hasWorktree,
+        });
     if (!r) return;
     const toDelete = [...idleUnchosen, ...(!acceptedTask && judge && !isBusy(judge.status) ? [judge] : [])];
     for (const item of toDelete) {
       // oxlint-disable-next-line no-await-in-loop -- worktree cleanup mutates git metadata sequentially
-      await deleteTask(item.id, item.isolation === "worktree" && r.checked).catch((e: unknown) =>
+      await deleteTask(
+        item.id,
+        item.isolation !== "local" && r.checked,
+        choice?.deleteSession,
+        choice?.discardJj,
+      ).catch((e: unknown) =>
         notifications().notify({
           level: "error",
           title: tx("Cannot delete agent tasks"),
@@ -563,6 +580,7 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
     icon: agentIcon(p.id, providers),
   }));
 
+  const allowJudge = attempts.every((a) => a.isolation !== "jjWorkspace");
   const modeTabs: TabItem[] = [
     {
       id: "grid",
@@ -616,7 +634,7 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
           aria-label="Comparison view"
           activeId={mode}
           onSelect={(id) => setMode(id as CompareMode)}
-          items={modeTabs}
+          items={allowJudge ? modeTabs : modeTabs.filter((tab) => tab.id !== "scorecard")}
         />
 
         <div className={styles.headerRight}>
@@ -646,7 +664,7 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
               </Button>
             </>
           )}
-          {counts.working === 0 && counts.needsInput === 0 && !judge && attempts.length >= 2 && (
+          {allowJudge && counts.working === 0 && counts.needsInput === 0 && !judge && attempts.length >= 2 && (
             <Button variant="secondary" size="small" icon="scale" onClick={() => setMode("scorecard")}>
               Judge Results…
             </Button>

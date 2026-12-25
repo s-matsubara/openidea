@@ -1390,7 +1390,7 @@ async function refreshTurnChanges(task: string, stillWanted: () => boolean): Pro
 async function refreshTaskChanges(task: string, stillWanted: () => boolean): Promise<void> {
   // Local tasks have no commits of their own to group: the flat list is their only view.
   const taskMeta = useAgents.getState().tasks.get(task);
-  const grouped = useChangesOptions.getState().groupByCommit && taskMeta?.isolation === "worktree";
+  const grouped = useChangesOptions.getState().groupByCommit && taskMeta && taskMeta.isolation !== "local";
   if (grouped) {
     try {
       const [review, flat] = await Promise.all([
@@ -1751,7 +1751,7 @@ export async function startTask(
     (model ? draft.thoughtLevels?.[model]?.service_tier : undefined) ?? defaults.service_tier,
   );
   const reusedWorktree =
-    isolation === "worktree" ? (worktreePath !== undefined ? worktreePath : (draft.worktreePath ?? null)) : null;
+    isolation !== "local" ? (worktreePath !== undefined ? worktreePath : (draft.worktreePath ?? null)) : null;
   const canStartSwarm = command === null && !isRemoteWindow();
   const typedSwarm = canStartSwarm ? stripSwarmCommand(composer.text) : null;
   const swarm = canStartSwarm && ((draft.swarm ?? false) || typedSwarm !== null);
@@ -1764,7 +1764,7 @@ export async function startTask(
         provider: providerId,
         config,
         isolation,
-        base: isolation === "worktree" && !reusedWorktree ? draft.base : null,
+        base: isolation !== "local" && !reusedWorktree ? draft.base : null,
         worktreePath: reusedWorktree,
         mcpOverrides: draft.mcpOverrides ?? {},
         skillOverrides: draft.skillOverrides ?? {},
@@ -1890,9 +1890,9 @@ export async function startCompareTasks(
         projectRoot,
         prompt: promptOf(HOME, composer),
         isolation,
-        base: isolation === "worktree" ? draft.base : null,
+        base: isolation !== "local" ? draft.base : null,
         targets: builtTargets,
-        judge: builtJudge,
+        judge: isolation === "jjWorkspace" ? null : builtJudge,
         idle: command !== null,
       }),
     );
@@ -2787,5 +2787,5 @@ export const unarchiveTask = (task: string) => call(commands.agentUnarchive(task
 export const renameTask = (task: string, title: string) => call(commands.agentRename(task, title));
 export const renameComparison = (batchId: string, title: string) => call(commands.agentRenameBatch(batchId, title));
 export const archiveTask = (task: string) => call(commands.agentArchive(task));
-export const deleteTask = (task: string, removeWorktree: boolean, deleteSession = false) =>
-  call(commands.agentDelete(task, removeWorktree, deleteSession));
+export const deleteTask = (task: string, removeWorktree: boolean, deleteSession = false, discardJj = false) =>
+  call(commands.agentDelete(task, removeWorktree, deleteSession, discardJj));

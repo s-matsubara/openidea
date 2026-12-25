@@ -84,7 +84,7 @@ function mappingPath(root: string, key: string): string {
 export function MappingsTable() {
   const project = useProject((s) => s.project);
   const root = project?.root ?? null;
-  const [{ excluded, added }, setMappings] = useSetting<VcsSettingsValid["mappings"]>("vcs.mappings", "project");
+  const [{ excluded, added, kinds }, setMappings] = useSetting<VcsSettingsValid["mappings"]>("vcs.mappings", "project");
   const [detectedState, setDetected] = useState<{ root: string; data: DetectedVcsRoot[] } | null>(null);
   const [rootsState, setRoots] = useState<{ root: string; data: VcsRoot[] } | null>(null);
   const detected = detectedState?.root === root ? detectedState.data : null;
@@ -142,13 +142,15 @@ export function MappingsTable() {
         knownRoot: detectedKeys.has(key) || registeredKeys.has(key),
         unregistered: excluded.includes(key) && !svnFolders.has(key),
         both: svnFolders.has(key),
+        colocated: detected?.find((r) => r.root === mappingPath(root, key))?.colocated_git,
         kind:
+          kinds?.[key] ??
           roots.find((r) => r.root === mappingPath(root, key))?.kind ??
           detected?.find((r) => r.root === mappingPath(root, key))?.kind ??
           "git",
         unavailableReason: roots.find((r) => r.root === mappingPath(root, key))?.unavailableReason,
       }));
-  }, [root, detected, roots, added, excluded, project?.isGit, svnFolders]);
+  }, [root, detected, roots, added, excluded, kinds, project?.isGit, svnFolders]);
   useEffect(() => {
     if (!root || !gitKeys) return;
     let live = true;
@@ -181,6 +183,11 @@ export function MappingsTable() {
 
   const setVcs = (key: string, vcs: VcsChoice) =>
     setMappings({
+      ...(rows.some((row) => row.key === key && row.colocated) && (vcs === "git" || vcs === "jj")
+        ? { kinds: { ...kinds, [key]: vcs } }
+        : kinds
+          ? { kinds }
+          : {}),
       added,
       excluded: vcs === "git" || vcs === "jj" ? excluded.filter((k) => k !== key) : [...new Set([...excluded, key])],
     });
@@ -188,6 +195,7 @@ export function MappingsTable() {
   const register = (mappings: readonly { key: string; detected: boolean }[]) => {
     const keys = new Set(mappings.map((row) => row.key));
     setMappings({
+      ...(kinds ? { kinds } : {}),
       added: [...new Set([...added, ...mappings.filter((row) => !row.detected).map((row) => row.key)])],
       excluded: excluded.filter((entry) => !keys.has(entry)),
     });
@@ -208,6 +216,7 @@ export function MappingsTable() {
     if (!canRemove) return;
     const moved = selected.filter((row) => row.knownRoot).map((row) => row.key);
     setMappings({
+      ...(kinds ? { kinds } : {}),
       added: added.filter((key) => !selection.keys.has(key)),
       excluded: [...excluded, ...moved],
     });
@@ -312,7 +321,9 @@ export function MappingsTable() {
           ) : (
             <Select
               value={row.kind}
-              options={VCS_OPTIONS.filter((o) => o.value === "none" || o.value === row.kind)}
+              options={
+                row.colocated ? VCS_OPTIONS : VCS_OPTIONS.filter((o) => o.value === "none" || o.value === row.kind)
+              }
               variant="ghost"
               className={styles.mappingSelect}
               aria-label={tx`VCS of ${name}`}

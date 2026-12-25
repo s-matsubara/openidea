@@ -38,6 +38,7 @@ export function CompareModelsPopup({
   anchor,
   targets,
   judge,
+  allowJudge = true,
   onChange,
   onClear,
   onClose,
@@ -46,6 +47,7 @@ export function CompareModelsPopup({
   anchor: RefObject<HTMLElement | null>;
   targets: readonly CompareAttemptTarget[];
   judge: CompareJudgeTarget | null;
+  allowJudge?: boolean;
   onChange: (targets: CompareAttemptTarget[], judge: CompareJudgeTarget | null) => void;
   onClear: () => void;
   onClose: () => void;
@@ -434,7 +436,7 @@ export function CompareModelsPopup({
             Clear
           </Button>
         )}
-        {!judge && (
+        {allowJudge && !judge && (
           <Button variant="secondary" size="small" onClick={enableDefaultJudge}>
             Configure Judge
           </Button>

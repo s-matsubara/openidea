@@ -79,7 +79,7 @@ export const commands = {
 	 */
 	agentCustomSave: (input: CustomAgentInput) => typedError<null, IdeError>(__TAURI_INVOKE("agent_custom_save", { input })),
 	/**  `delete_session`: also move the agent CLI's own record of the session to the trash. */
-	agentDelete: (task: string, removeWorktree: boolean, deleteSession: boolean | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_delete", { task, removeWorktree, deleteSession })),
+	agentDelete: (task: string, removeWorktree: boolean, deleteSession: boolean | null, discardJj: boolean | null) => typedError<null, IdeError>(__TAURI_INVOKE("agent_delete", { task, removeWorktree, deleteSession, discardJj })),
 	/**  Clears a task's interrupted state without sending a continuation prompt. */
 	agentDismissInterrupted: (task: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_dismiss_interrupted", { task })),
 	/**
@@ -7949,6 +7949,7 @@ export type DeploymentType = "sftp" | "ftp" |
 export type DetectedVcsRoot = {
 	root: IpcPath,
 	kind: VcsKind,
+	colocated_git?: boolean,
 };
 
 /**  Running or stopped container metadata for a dev container. */
@@ -11249,7 +11250,7 @@ export type IrohLinkInfo = {
 	customRelay: boolean,
 };
 
-export type Isolation = 
+export type Isolation = "jjWorkspace" | 
 /**  A new git worktree on its own branch. */
 "worktree" | 
 /**  The project's own checkout. */
@@ -12331,6 +12332,8 @@ export type ManifestDependency = {
 	from: number,
 	to: number,
 };
+
+export type MappingKind = "git" | "jj";
 
 export type MarkdownCommandDirectory = 
 /**  The project's root folder. */
@@ -18554,6 +18557,8 @@ export type VcsKind = "git" | "perforce" | "subversion" | "jj";
  *  root (`.` for the root itself) or absolute outside it.
  */
 export type VcsMappings = {
+	/**  Explicit choices for roots with both .git and .jj. */
+	kinds?: { [key in string]: MappingKind },
 	/**  Detected repositories the IDE leaves alone: no Git or Commit integration, files stay. */
 	excluded?: string[],
 	/**  Repository roots detection does not reach (outside the project, or deeper). */
