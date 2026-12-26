@@ -6,6 +6,7 @@ import { tx } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
 import { macStroke, normalizeBinding, strokeOf } from "@/platform/keymap";
 import { copyChangedFiles } from "./changeCopy";
+import { useRemote } from "@/platform/remote";
 import { useProject } from "@/platform/project";
 import { useWorkflowSettings } from "@/platform/workflowSettings";
 import {
@@ -62,6 +63,38 @@ function ready(root: VcsRoot): root is ReadyRoot {
 
 /** Working-copy changes without Git action menus or staging semantics. */
 export function JjWorkingCopyView() {
+  const project = useVcs((s) => s.root);
+  const target = useRemote((s) => s.session?.target ?? null);
+  const scope = JSON.stringify([target, project]);
+  return <WorkingCopy key={scope} storageKey={project ? `openidea.vcs.jjInclusion:${scope}` : null} />;
+}
+
+type Intents = Map<string, { change: string; paths: Set<string> }>;
+
+function savedIntents(key: string | null): Intents {
+  const intents: Intents = new Map();
+  if (!key) return intents;
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(data))
+      for (const row of data) {
+        if (!Array.isArray(row)) continue;
+        const [root, change, paths] = row;
+        if (
+          typeof root === "string" &&
+          typeof change === "string" &&
+          Array.isArray(paths) &&
+          paths.every((p) => typeof p === "string")
+        )
+          intents.set(root, { change, paths: new Set(paths) });
+      }
+  } catch {
+    // Storage is optional.
+  }
+  return intents;
+}
+
+function WorkingCopy({ storageKey }: { storageKey: string | null }) {
   const roots = useVcs((s) => s.jjRoots);
   const agentButton = useWorkflowSettings((s) => s.vcs.commit.agentButton);
   const gitRootCount = useVcs((s) => s.roots.length);
@@ -94,7 +127,31 @@ export function JjWorkingCopyView() {
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const [groupByDir, setJjGroupByDir] = useState(true);
-  const [intents, setIntents] = useState(new Map<string, { change: string; paths: Set<string> }>());
+  const [intents, setIntents] = useState(() => savedIntents(storageKey));
+  const rows = useMemo(() => {
+    // A snapshot may get a new commit ID while editing the same change. Never transfer
+    // inclusion to a different @, or select paths that disappeared and later reappear.
+    const rows: [string, string, string[]][] = [];
+    for (const root of roots) {
+      const intent = intents.get(root.root);
+      if (!intent || !ready(root) || intent.change !== root.workingCopy.changeId) continue;
+      const paths = root.workingCopy.files.map((f) => f.path).filter((path) => intent.paths.has(path));
+      if (paths.length) rows.push([root.root, intent.change, paths]);
+    }
+    return rows;
+  }, [intents, roots]);
+  if (rows.length !== intents.size || rows.some(([root, , paths]) => paths.length !== intents.get(root)?.paths.size)) {
+    setIntents(new Map(rows.map(([root, change, paths]) => [root, { change, paths: new Set(paths) }])));
+  }
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      if (rows.length) localStorage.setItem(storageKey, JSON.stringify(rows));
+      else localStorage.removeItem(storageKey);
+    } catch {
+      // Keep the in-memory selection when storage is unavailable.
+    }
+  }, [rows, storageKey]);
   const owners = useMemo(() => {
     const byPath = new Map<string, ReadyRoot>();
     for (const root of roots.filter(ready)) for (const file of root.workingCopy.files) byPath.set(file.path, root);

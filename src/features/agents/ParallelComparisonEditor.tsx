@@ -39,6 +39,7 @@ import {
 } from "./compareModel";
 import { Composer } from "./Composer";
 import { canSend, emptyDraft } from "./composerModel";
+import { AgentFontZoomIndicator } from "./AgentFontZoomIndicator";
 import { useAgentFontZoomSurface } from "./fontZoom";
 import { branchLabel, compareKey, isBusy, isInterrupted, sessionKey } from "./model";
 import { ComparisonChangesView, useChangesRefresh } from "./session/ChangesTab";
@@ -322,7 +323,12 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
   const scrollerRef = useRef<HTMLDivElement>(null);
   const composerKey = compareKey(batchId);
   const composer = useAgents((s) => s.composers.get(composerKey)) ?? emptyDraft();
-  const { fontZoom, zoomStyle } = useAgentFontZoomSurface(rootRef, composerKey, false, attempts.length > 0);
+  const { fontZoom, zoomStyle, customChat, indicator } = useAgentFontZoomSurface(
+    rootRef,
+    composerKey,
+    false,
+    attempts.length > 0,
+  );
 
   // Load judge entries whenever a judge task exists.
   useEffect(() => {
@@ -354,11 +360,9 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
   const scorecard = useMemo(() => parseJudgeScorecard(judgeEntries, judgeRevision), [judgeEntries, judgeRevision]);
   const judgeDrafts = useRef(new Map<string, QuestionAnswer[]>());
 
-  useEffect(() => {
-    if (scorecard?.recommendedAttempt != null && expandedAttempt === null) {
-      setExpandedAttempt(scorecard.recommendedAttempt);
-    }
-  }, [scorecard?.recommendedAttempt, expandedAttempt]);
+  if (scorecard?.recommendedAttempt != null && expandedAttempt === null) {
+    setExpandedAttempt(scorecard.recommendedAttempt);
+  }
 
   const counts = useMemo(() => summarizeBatchCounts(attempts, judge), [attempts, judge]);
   const acceptedTask = useMemo(() => attempts.find((a) => a.applied) ?? null, [attempts]);
@@ -606,7 +610,7 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
   ];
 
   return (
-    <div ref={rootRef} className={styles.root} style={zoomStyle}>
+    <div ref={rootRef} className={styles.root} style={zoomStyle} data-agent-custom-chat={customChat ? "" : undefined}>
       <div
         className={styles.header}
         data-testid="comparison-header"
@@ -1120,6 +1124,7 @@ function ParallelComparisonBody({ batchId, fallbackTitle }: { batchId: string; f
           onUnaccept={(t) => void handleUnaccept(t)}
         />
       )}
+      <AgentFontZoomIndicator indicator={indicator} />
     </div>
   );
 }

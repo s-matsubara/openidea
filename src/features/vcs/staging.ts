@@ -18,7 +18,7 @@ import {
 import { withListDefaults } from "./changelists";
 import { rootOf, stripSlash } from "./model";
 import { useCommit } from "./commitStore";
-import { useVcs } from "./store";
+import { isJjPath, useVcs } from "./store";
 
 export const STAGE_WITHOUT_CONTENT = "vcs.stageWithoutContent";
 export const STAGE_ALL_TRACKED = "vcs.stageAllTracked";
@@ -45,12 +45,17 @@ export const useStagingArea = () => {
 type Kinds = { roots: readonly string[]; kinds: Readonly<Record<string, string>> };
 
 function anyGit(s: Kinds): boolean {
-  return !s.roots.length || s.roots.some((root) => (s.kinds[root] ?? "git") === "git");
+  return (
+    (!s.roots.length && !Object.values(s.kinds).includes("jj")) ||
+    s.roots.some((root) => (s.kinds[root] ?? "git") === "git")
+  );
 }
 
 /** Whether `path` is in a Git repository, whose index the staging area shows. */
 export function hasIndex(path: string, s: Kinds = useVcs.getState()): boolean {
-  const root = rootOf(path, s.roots);
+  // The Git changes tree omits jj roots, including ones nested inside a Git worktree.
+  const roots = Object.keys(s.kinds);
+  const root = s.kinds[stripSlash(path)] ? stripSlash(path) : rootOf(path, roots.length ? roots : s.roots);
   return !root || (s.kinds[root] ?? "git") === "git";
 }
 export const onStagingAreaChange = (listener: () => void) => onWorkflowSettingsChange((s) => enabled(s.vcs), listener);
@@ -59,6 +64,7 @@ export const isIntentToAdd = (file: FileStatus) => file.staged === null && file.
 
 export function canRestoreUnstaged(file: FileStatus): boolean {
   return (
+    hasIndex(file.path) &&
     !isIntentToAdd(file) &&
     !["deleted", "conflicted", "ignored"].includes(file.staged ?? "") &&
     !!file.unstaged &&
@@ -77,7 +83,9 @@ export function unstagedSelection(nodes: readonly ChangeNode[]): FileStatus[] {
 export function rollbackOfSelection(nodes: readonly ChangeNode[]): { action: string; paths: string[] } {
   const unstaged = unstagedSelection(nodes).map((file) => file.path);
   if (unstaged.length) return { action: ROLLBACK_UNSTAGED, paths: unstaged };
-  const others = filesOf(nodes.filter((node) => node.group === "changes")).filter((file) => !hasIndex(file.path));
+  const others = filesOf(nodes.filter((node) => node.group === "changes")).filter(
+    (file) => !hasIndex(file.path) && !isJjPath(file.path),
+  );
   return { action: "vcs.rollback", paths: others.map((file) => file.path) };
 }
 

@@ -29,6 +29,11 @@ fn shared_backend_preserves_jj_reads_and_rejects_git_index_writes() {
     assert!(backend.line_hunks(&file, "hello\n", true, encoding_rs::UTF_8.into()).is_err());
     assert!(backend.stage(std::slice::from_ref(&file)).is_err());
     assert!(backend.unstage(std::slice::from_ref(&file)).is_err());
+    assert!(repo.stage_without_content(std::slice::from_ref(&file)).is_err());
+    assert!(repo.restore_unstaged(std::slice::from_ref(&file)).is_err());
+    assert!(backend.discard(std::slice::from_ref(&file)).is_err());
+    let snapshot = repo.jj_working_copy().unwrap();
+    assert_eq!(repo.jj_file_diff(&file, &snapshot.commit_id).unwrap().after, "hello\n");
     backend.files_deleted(std::slice::from_ref(&file)).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello\n");
     assert!(repo.jj_history(None, 20).is_ok());

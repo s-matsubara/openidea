@@ -58,7 +58,7 @@ it("keeps the open submenu's icon until reopened and falls back in place after a
   const response = pendingIcon();
   vi.stubGlobal("__TAURI_INTERNALS__", {
     invoke: (command: string) => {
-      if (command === "web_browsers") return Promise.resolve([{ id: "custom:dia", name: "Dia" }]);
+      if (command === "web_browsers") return Promise.resolve([{ id: "custom:dia", name: "Dia", executable: null }]);
       if (command === "web_browser_icon") return response.promise;
       if (command.startsWith("plugin:event|")) return Promise.resolve(1);
       throw new Error(command);
@@ -92,8 +92,8 @@ it.each(["unsupported platform", "failed IPC"])("keeps built-in and generic icon
   const invoke = vi.fn(async (command: string) => {
     if (command === "web_browsers")
       return [
-        { id: "safari", name: "Safari" },
-        { id: "custom:dia", name: "Dia" },
+        { id: "safari", name: "Safari", executable: null },
+        { id: "custom:dia", name: "Dia", executable: null },
       ];
     if (command === "web_browser_icon" && reason === "unsupported platform") return null;
     throw new Error(command);
@@ -149,8 +149,8 @@ it("Open In and Web Editor send the forwarded remote URL to the local selected b
     }
     if (command === "web_browsers")
       return [
-        { id: "custom:dia", name: "Dia" },
-        { id: "safari", name: "Safari" },
+        { id: "custom:dia", name: "Dia", executable: null },
+        { id: "safari", name: "Safari", executable: null },
       ];
     if (command.startsWith("plugin:event|")) return 1;
     throw new Error(`Unexpected local command: ${command}`);
@@ -174,8 +174,8 @@ it("Open In and Web Editor send the forwarded remote URL to the local selected b
   try {
     useBrowsers.setState({
       list: [
-        { id: "custom:dia", name: "Dia" },
-        { id: "safari", name: "Safari" },
+        { id: "custom:dia", name: "Dia", executable: null },
+        { id: "safari", name: "Safari", executable: null },
       ],
     });
     const menu = menuGroupItems("openIn", { paths: ["/srv/remote-only/index.html"], dirs: [false] }).find(

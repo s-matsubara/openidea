@@ -8,6 +8,7 @@ import { keymap } from "@codemirror/view";
 import { unifiedMergeView } from "@codemirror/merge";
 import type { MergeSides } from "@/bindings";
 import { attachDocument, type DocumentAttachment, embeddedEditorExtensions } from "@/editor/api";
+import { usePaneFind } from "@/editor/core/view/paneFind";
 import { setContext } from "@/platform/context";
 import { tx, useTxTemplate } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
@@ -160,6 +161,10 @@ export function JjMergeEditor({ input }: { input: EditorInput }) {
   const resultView = useRef<EditorView | null>(null);
   const oursView = useRef<EditorView | null>(null);
   const theirsView = useRef<EditorView | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const { keys, onKeyDown, panel } = usePaneFind(`jj-merge:${path}`, root, (pane) =>
+    pane === 0 ? oursView.current : pane === 1 ? resultView.current : theirsView.current,
+  );
   const txt = useTxTemplate();
   const titles = mergeTitles(state?.sides);
 
@@ -207,15 +212,16 @@ export function JjMergeEditor({ input }: { input: EditorInput }) {
 
   useEffect(() => {
     if (!state || !attachment || lang === null || !oursRef.current || !resultRef.current || !theirsRef.current) return;
-    const side = () => [
-      viewerBase({ readOnly: true }),
+    const side = (pane: number) => [
+      viewerBase({ readOnly: true, findBar: true }),
+      keys(pane),
       lang,
       state.base !== null
         ? unifiedMergeView({ original: state.base, mergeControls: false, gutter: true, diffConfig: SIDE_DIFF })
         : [],
     ];
-    const ours = new EditorView({ doc: state.ours, parent: oursRef.current, extensions: side() });
-    const theirs = new EditorView({ doc: state.theirs, parent: theirsRef.current, extensions: side() });
+    const ours = new EditorView({ doc: state.ours, parent: oursRef.current, extensions: side(0) });
+    const theirs = new EditorView({ doc: state.theirs, parent: theirsRef.current, extensions: side(2) });
     // Like IDEA, start from the three-way merge (non-conflicting changes applied, conflicts
     // showing the base) rather than the marker-laden working copy.
     const text = attachment.text();
@@ -224,7 +230,8 @@ export function JjMergeEditor({ input }: { input: EditorInput }) {
       doc: start.text,
       parent: resultRef.current,
       extensions: [
-        viewerBase({ readOnly: attachment?.readOnly ?? false }),
+        viewerBase({ readOnly: attachment?.readOnly ?? false, findBar: true }),
+        keys(1),
         attachment.extension,
         history(),
         keymap.of(historyKeymap),
@@ -252,7 +259,7 @@ export function JjMergeEditor({ input }: { input: EditorInput }) {
       oursView.current = null;
       theirsView.current = null;
     };
-  }, [state, lang, path, attachment]);
+  }, [state, lang, path, attachment, keys]);
 
   const goto = (dir: 1 | -1) => {
     const v = resultView.current;
@@ -318,6 +325,8 @@ export function JjMergeEditor({ input }: { input: EditorInput }) {
     );
   return (
     <div
+      ref={root}
+      onKeyDown={onKeyDown}
       className={styles.root}
       onFocusCapture={() => {
         setFocusedDiffNavigator(nav);
@@ -368,6 +377,7 @@ export function JjMergeEditor({ input }: { input: EditorInput }) {
           <Spinner size={14} />
         </div>
       ) : null}
+      {panel()}
       <div className={styles.panes} hidden={!state || lang === null}>
         <div ref={oursRef} className={styles.pane} aria-label={tx("Your version")} role="region" />
         <div ref={resultRef} className={styles.pane} aria-label={tx("Result")} role="region" />

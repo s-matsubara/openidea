@@ -2938,6 +2938,7 @@ mod tests {
             commands: Vec::new(),
             usage: Some(AgentUsage { used: 42_000, size: 200_000, cost: None }),
             queue: Vec::new(),
+            steering: Vec::new(),
             capabilities: AgentCapabilities::default(),
             resets_ms: None,
             retry: None,

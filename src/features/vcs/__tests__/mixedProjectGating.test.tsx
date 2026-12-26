@@ -39,7 +39,14 @@ import { toggleBlock } from "../hunkInclusion";
 import { useCommit } from "../commitStore";
 import { registerHistoryActions } from "../historyActions";
 import { commitMenu } from "../log/commitMenu";
-import { hasIndex, ROLLBACK_UNSTAGED, rollbackOfSelection, stagingAreaOn } from "../staging";
+import {
+  bulkStagePaths,
+  canRestoreUnstaged,
+  hasIndex,
+  ROLLBACK_UNSTAGED,
+  rollbackOfSelection,
+  stagingAreaOn,
+} from "../staging";
 import { useVcs } from "../store";
 import { installVcsArgContext } from "../vcsArgContext";
 
@@ -379,4 +386,18 @@ describe("a project with Git and Subversion roots", () => {
     expect(vcsMenuLabel([gitFile])).toBe("Git");
     expect(labels([gitFile])).toEqual(expect.arrayContaining(["Pull…", "Merge…"]));
   });
+});
+
+it("keeps nested jj paths out of Git bulk stage and unstaged rollback", () => {
+  const nested = file("/p/app/workspace/notes.txt");
+  useVcs.setState({
+    roots: ["/p/app"],
+    kinds: { "/p/app": "git", "/p/app/workspace": "jj" },
+    status: [file(gitFile), nested],
+  });
+  expect(hasIndex(nested.path)).toBe(false);
+  expect(hasIndex("/p/app/workspace")).toBe(false);
+  expect(bulkStagePaths([file(gitFile), nested], true)).toEqual([gitFile]);
+  expect(canRestoreUnstaged(nested)).toBe(false);
+  expect(canRestoreUnstaged(file(gitFile))).toBe(true);
 });

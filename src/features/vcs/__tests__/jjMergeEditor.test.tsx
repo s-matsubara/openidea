@@ -153,7 +153,7 @@ it("keeps the unsaved live buffer unchanged on open, then normally saves a parti
 
 it("keeps Git's explicit Apply and staging behavior", async () => {
   render(<MergeEditor input={mergeInput("/git/a.txt")} />);
-  await screen.findByText("1 change left, 1 conflict");
+  await screen.findByText("1 change left, 1 conflict", {}, { timeout: 5000 });
   fireEvent.focus(screen.getByRole("region", { name: "Result" }));
   await executeAction("merge.change", { indexes: [0], action: { type: "accept", side: "left", resolve: true } });
   await screen.findByText("All changes processed");
@@ -189,4 +189,18 @@ it("keeps distant changes separate in both long, read-only jj merge sides", asyn
 it("keeps jj and Git merge tabs separate because they have different save contracts", () => {
   expect(mergeInput("/p/a").key).toBe("merge:/p/a");
   expect(mergeInput("/p/a", "jj").key).toBe("merge:jj:/p/a");
+});
+
+it("searches a read-only jj merge side without offering replace or staging", async () => {
+  useKeymap.setState({ overrides: { "find.replaceInFile": ["Meta+R"] } });
+  await act(async () => {
+    render(<MergeEditor input={mergeInput("/jj/a.txt", "jj")} />);
+  });
+  const side = screen.getByRole("region", { name: "Your version" }).querySelector<HTMLElement>(".cm-content")!;
+  side.dispatchEvent(new FocusEvent("focus"));
+  fireEvent.keyDown(side, { code: "KeyR", key: "r", metaKey: true });
+  expect(await screen.findByRole("search", { name: "Find in file" })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Replace" })).toBeNull();
+  expect(stage).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
 });

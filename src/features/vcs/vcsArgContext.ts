@@ -40,7 +40,7 @@ function rootsOf(arg: unknown, roots: readonly string[]): (string | null)[] {
 export function vcsArgContext(arg: unknown): Partial<ContextKeys> | null {
   const { roots: active, kinds, jjRoots } = useVcs.getState();
   const roots = [...active, ...jjRoots.map((r) => r.root)];
-  if (!jjRoots.length && roots.length < 2) return null;
+  if (!roots.length) return null;
   const found = rootsOf(arg, roots).filter((r): r is string => !!r);
   if (!found.length) return null;
   const systems = new Set(found.map((r) => kinds[r] ?? "git"));

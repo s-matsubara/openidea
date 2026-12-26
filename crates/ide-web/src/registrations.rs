@@ -75,7 +75,12 @@ impl BrowserRegistry {
         let mut result = browsers::installed();
         match self.list() {
             Ok(entries) => {
-                result.extend(entries.into_iter().filter(|e| e.available).map(|e| Browser { id: e.id, name: e.name }))
+                // Custom apps launch by registration ID on the desktop, never as debugger executables.
+                result.extend(entries.into_iter().filter(|e| e.available).map(|e| Browser {
+                    id: e.id,
+                    name: e.name,
+                    executable: None,
+                }))
             }
             Err(error) => tracing::warn!(%error, "cannot load additional browsers"),
         }

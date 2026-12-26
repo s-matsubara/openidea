@@ -186,6 +186,7 @@ import { ShelfPanel, loadShelves, useShelf } from "./shelf";
 import {
   annotateLabel,
   existsOnDisk,
+  isJjPath,
   localChangesMayBeAside,
   refreshNow,
   repoOf,
@@ -536,6 +537,7 @@ export function nodeMenu(
   // Rows of a root without an index (under Changes) have the menu of the checkbox tree.
   const staging = stagingAreaOn() && !nodes.some((n) => n.group === "changes");
   const files = filesOf(nodes);
+  if (files.some((file) => isJjPath(file.path))) return [];
   const deletable = deletableFiles(nodes);
   const paths = files.map((f) => f.path);
   const patchSelection = staging ? { staging: stagingPatchEntries(nodes) } : paths;
@@ -591,7 +593,16 @@ export function nodeMenu(
   const svnToIgnore = toIgnore.filter((p) => vcsKindOf(repoOf(p)) === "subversion");
   const gitToIgnore = toIgnore.filter((p) => vcsKindOf(repoOf(p)) !== "subversion");
   const conflicted = files.filter((f) => f.unstaged === "conflicted");
-  const rollbackPaths = staging ? unstagedSelection(nodes).map((file) => file.path) : paths;
+  // Grouping by staging state without the staging area still separates an Unstaged Changes row
+  // from a Staged Changes one; only the former rolls back its working side (#11265).
+  const unstagedGroups = nodes.length > 0 && nodes.every((node) => node.group === "unstaged");
+  const unstagedRollback = unstagedSelection(nodes);
+  const rollbackPaths = staging
+    ? unstagedRollback.map((file) => file.path)
+    : unstagedGroups && unstagedRollback.length
+      ? unstagedRollback.map((file) => file.path)
+      : paths;
+  const rollbackAction = staging || (unstagedGroups && unstagedRollback.length) ? ROLLBACK_UNSTAGED : "vcs.rollback";
   const stageFiles = (
     staging ? filesOf(nodes.filter((node) => node.group === "unstaged" || node.group === "unversioned")) : files
   ).filter((file) => file.unstaged);
@@ -602,7 +613,7 @@ export function nodeMenu(
     ? [
         {
           kind: "action",
-          action: staging ? ROLLBACK_UNSTAGED : "vcs.rollback",
+          action: rollbackAction,
           arg: rollbackPaths,
           label: "Rollback…",
         },
@@ -778,6 +789,7 @@ export function nodeMenu(
  * under Unstaged and Unversioned Files, applied to every file below the node.
  */
 export function stageOperation(n: ChangeNode): { label: string; icon: "plus" | "minus"; paths: string[] } | null {
+  if (n.files.some((f) => !hasIndex(f.path))) return null;
   const paths = n.files.map((f) => stripSlash(f.path));
   if (!paths.length) return null;
   if (n.group === "staged") return { label: "Unstage", icon: "minus", paths: unstagingPaths(n.files) };
@@ -1005,6 +1017,7 @@ interface ChangesTreeProps {
 function ChangesTreeContent({ mode, amended, storageKey }: ChangesTreeProps & { storageKey: string | null }) {
   useFileIconRevision();
   const status = useVcs((s) => s.status);
+  const statusLoaded = useVcs((s) => s.statusLoaded);
   const root = useVcs((s) => s.root) ?? "";
   const groupByDir = useCommit((s) => s.groupByDir);
   // With the staging area the Commit tool window shows the index: Staged / Unstaged, no lists or checkboxes.
@@ -1200,13 +1213,15 @@ function ChangesTreeContent({ mode, amended, storageKey }: ChangesTreeProps & { 
   // (`localChangesMayBeAside`): a status read meanwhile lists none of them, so the overrides
   // wait for a status with no operation running, or the files would come back checked.
   useEffect(() => {
-    if (localChangesMayBeAside()) return;
+    // Until the first refresh, `status` is empty: pruning then would forget the selection
+    // restored from the previous session.
+    if (!statusLoaded || localChangesMayBeAside()) return;
     const live = new Set(status.map((f) => f.path));
     const cur = useCommit.getState().checks;
     if ([...cur.keys()].some((k) => !live.has(k))) {
       useCommit.setState({ checks: new Map([...cur].filter(([k]) => live.has(k))) });
     }
-  }, [status]);
+  }, [status, statusLoaded]);
 
   const toggle = useCallback((nodes: ChangeNode[]) => {
     const files = filesOf(nodes);
@@ -1224,7 +1239,13 @@ function ChangesTreeContent({ mode, amended, storageKey }: ChangesTreeProps & { 
   const selectedNodes = () => [...selected].map((k) => byKey.get(k)).filter((n): n is ChangeNode => !!n);
   const stagedRepository = (node: ChangeNode) =>
     staging && node.group === "staged" && node.repository && stageScope?.has(node.repository) ? node.repository : null;
-  const rollbackOf = staging ? rollbackOfSelection(selectedNodes()) : null;
+  const selectedForRollback = selectedNodes();
+  const unstagedGroupSelection =
+    !staging &&
+    selectedForRollback.length > 0 &&
+    selectedForRollback.every((n) => n.group === "unstaged") &&
+    unstagedSelection(selectedForRollback).length > 0;
+  const rollbackOf = staging || unstagedGroupSelection ? rollbackOfSelection(selectedForRollback) : null;
   const rollbackPaths = rollbackOf?.paths;
 
   return (
@@ -1401,7 +1422,6 @@ function ChangesTreeContent({ mode, amended, storageKey }: ChangesTreeProps & { 
         <Tree<ChangeNode>
           handleRef={treeRef}
           horizontalScroll={!phone}
-          showPhoneMenu={() => true}
           roots={roots}
           getKey={(n) => n.key}
           getLabel={nodeText}

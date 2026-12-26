@@ -263,7 +263,9 @@ test("compares a jj PNG from Working-copy changes without Git revision reads", a
   await row.dblclick();
   const toolbar = page.getByRole("toolbar", { name: "Image diff" });
   await expect(toolbar).toBeVisible();
-  await toolbar.getByRole("radio", { name: "Difference" }).click();
+  const difference = toolbar.getByRole("radio", { name: "Difference", exact: true });
+  await difference.click();
+  await expect(difference).toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^1 changed pixel$/i })).toBeVisible();
   await expect(page.getByLabel("Pixel difference mask")).toBeVisible();
   expect(await ipcCalls(page, "vcs_jj_file_diff")).toContainEqual({ path: ROOT + "/status.png", commit: COMMIT });

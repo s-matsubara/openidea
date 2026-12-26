@@ -918,3 +918,23 @@ it("completes only checked paths in the Jujutsu description without committing",
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("listbox", { name: "Included files" })).toBeNull();
 });
+
+it("restores jj checks across snapshots only for the same working change", () => {
+  const files: FileStatus[] = [
+    { path: "/jj/a.txt", relPath: "a.txt", unstaged: "modified", staged: null, renamedFrom: null },
+  ];
+  const copy = { ...root().workingCopy!, files };
+  const select = () => screen.getByRole("checkbox", { name: "Select a.txt for commit" });
+  useVcs.setState({ jjRoots: [root({ workingCopy: copy })] });
+  const first = render(<CommitToolWindow />);
+  fireEvent.mouseDown(select(), { button: 0 });
+  expect(select()).toBeChecked();
+  first.unmount();
+  useVcs.setState({ jjRoots: [root({ workingCopy: { ...copy, commitId: "new-snapshot" } })] });
+  const second = render(<CommitToolWindow />);
+  expect(select()).toBeChecked();
+  second.unmount();
+  useVcs.setState({ jjRoots: [root({ workingCopy: { ...copy, changeId: "other-change" } })] });
+  render(<CommitToolWindow />);
+  expect(select()).not.toBeChecked();
+});
