@@ -7731,7 +7731,7 @@ dependencies = [
 
 [[package]]
 name = "openidea"
-version = "2026.2.35"
+version = "2026.2.36"
 dependencies = [
  "base64 0.22.1",
  "blake3",
