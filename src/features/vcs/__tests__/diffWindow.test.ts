@@ -136,7 +136,7 @@ it("preserves jj image snapshots when opening a separate diff window", async () 
     if (command === "window_open_diff") sent = (args as { diff?: unknown } | undefined)?.diff;
     return { status: "ok", data: null };
   });
-  showDiffWindow(data, vi.fn());
+  await showDiffWindow(data, vi.fn());
   expect(sent).toMatchObject({ left: { jjImage: image }, right: { absent: true } });
   expect(diffWindowData(sent as never).left).toMatchObject({ jjImage: image });
 });

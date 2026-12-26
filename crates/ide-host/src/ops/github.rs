@@ -47,7 +47,11 @@ pub async fn gh_availability(host: &Host, window: &str, repo: Option<PathBuf>) -
     let root = root(host, window, repo)?;
     blocking(move || {
         crate::github_auth::apply_to_project(&project);
-        Ok(ide_github::availability(&root))
+        let repos = project.repos();
+        let Some(repo) = repos.at_root(&root) else {
+            return Ok(GhAvailability::NotGitHub { message: "No repository in Directory Mappings".into() });
+        };
+        Ok(ide_github::availability(repo))
     })
     .await
 }
@@ -74,10 +78,14 @@ pub async fn gh_pr_checkout(
 ) -> IdeResult<()> {
     let root = root(host, window, repo)?;
     let cancel = host.begin_request(request);
+    let project = host.project(window)?;
     let dir = root.clone();
     let result = blocking(move || {
-        ide_github::checkout(&dir, number, &cancel, &|line| {
-            let _ = on_output.send(line);
+        project.with_repo_at(Some(&dir), |repo| {
+            repo.require_git()?;
+            ide_github::checkout(repo.root(), number, &cancel, &|line| {
+                let _ = on_output.send(line);
+            })
         })
     })
     .await;
@@ -109,14 +117,14 @@ pub async fn gh_pr_prepare_diff(
     on_output: Channel<String>,
 ) -> IdeResult<PrDiffRevisions> {
     let root = root(host, window, repo)?;
-    let git = host.project(window)?.git_executable();
+    let project = host.project(window)?;
     let cancel = host.begin_request(request);
     let result = blocking(move || {
         let output = |line: String| {
             let _ = on_output.send(line);
         };
-        ide_vcs::with_git_executable(git.as_deref(), || {
-            ide_github::prepare_diff(&root, number, &head_oid, &base_oid, &base_ref, &name_with_owner, &cancel, &output)
+        project.with_repo_at(Some(&root), |repo| {
+            ide_github::prepare_diff(repo, number, &head_oid, &base_oid, &base_ref, &name_with_owner, &cancel, &output)
         })
     })
     .await;

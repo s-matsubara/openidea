@@ -428,6 +428,20 @@ impl Repos {
         found.map(|i| &self.repos[i])
     }
 
+    /// Recheck each prepared path: enabling a nested mapping may leave both the
+    /// original root and its kind unchanged while moving ownership of a file.
+    pub fn require_owner(&self, root: &Path, path: &Path) -> IdeResult<()> {
+        if !path.components().any(|part| part == std::path::Component::ParentDir)
+            && self
+                .at_root(root)
+                .zip(self.for_path(&root.join(path)))
+                .is_some_and(|(expected, actual)| Arc::ptr_eq(expected, actual))
+        {
+            return Ok(());
+        }
+        Err(IdeError::invalid("Directory Mappings changed. Review the selected files and try again."))
+    }
+
     /// The repository whose worktree root is `root` (the repository a repository-scoped
     /// command was given).
     pub fn at_root(&self, root: &Path) -> Option<&Arc<Repo>> {
@@ -1051,6 +1065,35 @@ mod tests {
         let found: Vec<&Path> = unignored.all().iter().map(|r| r.root()).collect();
         assert!(!found.contains(&workspace.join("api-wt").as_path()), "{found:?}");
         assert!(found.contains(&workspace.join("api").as_path()), "{found:?}");
+    }
+
+    #[test]
+    fn prepared_owner_changes_when_nested_repository_is_mapped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        git_init(&root);
+        let child = root.join("child");
+        std::fs::create_dir(&child).unwrap();
+        git_init(&child);
+        let repos = Repos::discover(&root, &|_| false).unwrap();
+        let parent = repos.mapped(std::slice::from_ref(&child), &[], &root);
+        let file = child.join("file");
+        assert!(parent.require_owner(&root, &file).is_ok());
+        assert!(repos.require_owner(&root, &file).is_err());
+        assert!(repos.require_owner(&child, &file).is_ok());
+        assert!(repos.require_owner(&root, &child).is_ok());
+    }
+
+    #[test]
+    fn prepared_owner_rejects_unmapped_and_jj_descendants() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        git_init(&root);
+        let child = root.join("inner");
+        std::fs::create_dir_all(child.join(".jj")).unwrap();
+        let repos = Repos::discover(&root, &|_| false).unwrap();
+        assert!(repos.require_owner(&root, &child.join("file")).is_err());
+        assert!(repos.require_owner(&root, &root.parent().unwrap().join("outside")).is_err());
     }
 
     #[test]

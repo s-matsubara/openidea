@@ -18,7 +18,11 @@ import {
   selectRepo,
   useVcs,
   useVcsKind,
+  useAnyGit,
+  vcsKindOf,
+  isJjPath,
 } from "./store";
+import { vcsArgContext } from "./vcsArgContext";
 import { renderHook } from "@testing-library/react";
 
 vi.mock(import("@/platform/ipc"), async (original) => ({
@@ -869,4 +873,53 @@ it("clears Git/SVN-only capability contexts when refresh leaves only jj", async 
   expect(getContext().vcsUninitializedSubmodules).toBe(false);
   expect(commands.vcsBranchInfo).not.toHaveBeenCalled();
   expect(commands.vcsStatus).not.toHaveBeenCalled();
+});
+
+it.each(["jj", "git"] as const)("uses %s when it is the only mapped system", (kind) => {
+  const root = { ...roots[0]!, kind };
+  useVcs.setState({
+    roots: kind === "git" ? [root.root] : [],
+    repo: null,
+    kinds: { [root.root]: kind },
+    jjRoots: kind === "jj" ? [root] : [],
+  });
+  expect(vcsKindOf()).toBe(kind);
+  expect(renderHook(() => useAnyGit()).result.current).toBe(kind === "git");
+});
+
+it.each([
+  ["jj", "git"],
+  ["git", "jj"],
+] as const)("uses innermost mapped kind %s then %s", (outer, inner) => {
+  useVcs.setState({ kinds: { "/a": outer, "/a/b": inner } });
+  expect(isJjPath("/a/b/file")).toBe(inner === "jj");
+  expect(isJjPath("/a/file")).toBe(outer === "jj");
+});
+
+it.each([
+  ["/a/child/foo", "jj"],
+  ["/a/file", "git"],
+] as const)("maps file menu at %s to %s", (file, kind) => {
+  useVcs.setState({
+    roots: ["/a"],
+    jjRoots: [{ ...roots[0]!, root: "/a/child", kind: "jj" }],
+    kinds: { "/a": "git", "/a/child": "jj" },
+  });
+  expect(vcsArgContext(file)?.vcsKind).toBe(kind);
+});
+
+it("keeps Git actions unavailable while the project mappings are pending", () => {
+  vi.mocked(isTauri).mockReturnValue(true);
+  useProject.setState({ project: git });
+  expect(getContext()).toMatchObject({ vcsKind: "none", vcsAnyGit: false });
+});
+
+it("treats a nested jj root as its own action target", () => {
+  useVcs.setState({
+    roots: ["/a"],
+    jjRoots: [{ ...roots[0]!, root: "/a/child", kind: "jj" }],
+    kinds: { "/a": "git", "/a/child": "jj" },
+  });
+  expect(vcsArgContext({ root: "/a/child" })?.vcsKind).toBe("jj");
+  expect(vcsArgContext("/a/child")?.vcsKind).toBe("jj");
 });

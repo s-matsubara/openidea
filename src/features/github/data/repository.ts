@@ -170,35 +170,26 @@ let checkSeq = 0;
 /** GitHub remotes of every local repository (a GitHub repository can be a remote of several). */
 let localRemotes: GHRemote[] = [];
 
-let standaloneRoots = new Set<string>();
+let jjRoots = new Set<string>();
 
 export function needsRemoteDiff(root = connectedRoot()) {
-  return root !== null && standaloneRoots.has(root);
+  return root !== null && jjRoots.has(root);
 }
 
 async function projectGitHubRemotes(): Promise<{
-  standalone: Set<string>;
+  mappedJj: Set<string>;
   remotes: GHRemote[];
   all: Map<string | null, Remote[]>;
 }> {
   const roots = await call(commands.vcsRoots()).catch(() => []);
-  // A jj root with a .git directory or worktree pointer can still use Git's local operations.
-  const standalone = new Set<string>();
-  await Promise.all(
-    roots
-      .filter((r) => r.kind === "jj")
-      .map(async (r) => {
-        const root = String(r.root);
-        const entries = await call(commands.fsReadDir(root)).catch(() => []);
-        if (!entries.some((e) => e.name === ".git")) standalone.add(root);
-      }),
-  );
+  // Use the effective mapping, including an explicit choice at a colocated root.
+  const mappedJj = new Set(roots.filter((r) => r.kind === "jj").map((r) => String(r.root)));
   const dirs: Array<string | null> = roots.length ? roots.map((r) => String(r.root)) : [null];
   const lists = await Promise.all(
     dirs.map(async (root) => ({ root, remotes: await call(commands.vcsRemotes(root)).catch(() => [] as Remote[]) })),
   );
   return {
-    standalone,
+    mappedJj,
     remotes: lists.flatMap((l) => githubRemotes(l.remotes, l.root)),
     all: new Map(lists.map((l) => [l.root, l.remotes])),
   };
@@ -239,7 +230,7 @@ export async function refreshConnection(): Promise<void> {
     availability = { kind: "error", message: errorMessage(e) };
   }
   if (seq !== checkSeq) return;
-  standaloneRoots = found.standalone;
+  jjRoots = found.mappedJj;
   // An Enterprise repository gh resolved: its host's remotes are GitHub remotes too.
   const host = availability.kind === "ready" ? urlHost(availability.repo.url) : null;
   localRemotes =
@@ -339,7 +330,7 @@ export function disconnect({ forget }: { forget: boolean }) {
 
 /** Another project: start over (the next `refreshConnection` checks again). */
 export function resetConnection() {
-  standaloneRoots.clear();
+  jjRoots.clear();
   checkSeq++;
   localRemotes = [];
   disconnect({ forget: false });

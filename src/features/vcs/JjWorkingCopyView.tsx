@@ -42,7 +42,7 @@ import { useJjCommitMessageTarget } from "./jjCommitMessage";
 import jjStyles from "./JjWorkingCopyView.module.css";
 import { KIND_COLOR, KIND_LABEL, effectiveKind, fileCount } from "./model";
 import { errorMessage, runOp } from "./ops";
-import { refreshNow, repoName, useVcs } from "./store";
+import { refreshNow, repoName, stillOwns, useVcs } from "./store";
 
 type ReadyRoot = VcsRoot & { workingCopy: NonNullable<VcsRoot["workingCopy"]> };
 
@@ -217,16 +217,30 @@ export function JjWorkingCopyView() {
         operation === "commit" ? "jj commit" : "Jujutsu rollback",
         async () => {
           try {
-            for (const { root, files } of byRoot) {
-              let error: string | undefined;
+            const changed = ({ root, files }: (typeof byRoot)[number]) => {
               const live = useVcs.getState().jjRoots.find((candidate) => candidate.root === root.root);
-              if (
+              return (
                 !live ||
                 !ready(live) ||
                 live.workingCopy.commitId !== root.workingCopy.commitId ||
+                !stillOwns(
+                  root.root,
+                  files.map((file) => file.path),
+                ) ||
                 useProject.getState().project?.trusted === false
-              ) {
-                error = tx("Working copy changed; review the checked files and try again");
+              );
+            };
+            const retry = tx("Working copy changed; review the checked files and try again");
+            const stale = byRoot.find(changed);
+            if (stale) {
+              results.push({ root: stale.root.root, error: retry });
+              return;
+            }
+            for (const { root, files } of byRoot) {
+              let error: string | undefined;
+              if (changed({ root, files })) {
+                results.push({ root: root.root, error: retry });
+                break;
               } else {
                 try {
                   const commit = root.workingCopy.commitId;

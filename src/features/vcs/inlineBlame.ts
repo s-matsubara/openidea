@@ -17,7 +17,7 @@ import { call, commands, isTauri } from "@/platform/ipc";
 import { onWorkflowSettingsChange, workflowSettings } from "@/platform/workflowSettings";
 import { isUncommitted } from "./blame";
 import { committedPath } from "./changes";
-import { repoOf, statusOf, useVcs, vcsKindOf } from "./store";
+import { isJjPath, repoOf, statusOf, useVcs, vcsKindOf } from "./store";
 
 export function relativeBlameDate(timeMs: number | null, now = Date.now()): string {
   if (timeMs === null) return "";
@@ -386,7 +386,7 @@ export function inlineBlame(ctx: EditorDocContext): Extension {
         this.off = [
           () => view.dom.removeEventListener("mousemove", onMove),
           useVcs.subscribe((s, prev) => {
-            if (s.version !== prev.version) this.invalidate();
+            if (s.version !== prev.version || s.kinds !== prev.kinds) this.invalidate();
           }),
           onEditorEvent((e) => {
             if (e.type === "docSaved" && e.path === ctx.path) this.invalidate();
@@ -423,6 +423,7 @@ export function inlineBlame(ctx: EditorDocContext): Extension {
           vcs.available &&
           vcs.statusLoaded &&
           !!repoOf(ctx.path) &&
+          !isJjPath(ctx.path) &&
           status?.unstaged !== "untracked" &&
           status?.unstaged !== "ignored" &&
           this.view.state.doc.length <= HEAVY_LIMIT

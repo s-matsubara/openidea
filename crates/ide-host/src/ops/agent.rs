@@ -842,7 +842,7 @@ pub async fn agent_create(host: &Host, window: &str, request: NewAgentTask) -> I
     ));
     validate_isolation(
         request.isolation,
-        request.project_root.as_ref().and_then(|root| project.repos.read().for_path(&root.0).map(|repo| repo.kind())),
+        request.project_root.as_ref().and_then(|root| project.repos().for_path(&root.0).map(|repo| repo.kind())),
     )?;
     project.agents.create(request).await
 }
@@ -859,7 +859,7 @@ pub async fn agent_create_batch(host: &Host, window: &str, request: NewAgentBatc
     ));
     validate_isolation(
         request.isolation,
-        request.project_root.as_ref().and_then(|root| project.repos.read().for_path(&root.0).map(|repo| repo.kind())),
+        request.project_root.as_ref().and_then(|root| project.repos().for_path(&root.0).map(|repo| repo.kind())),
     )?;
     project.agents.create_batch(request).await
 }

@@ -9,6 +9,8 @@ const FOLDER: Record<string, Array<{ name: string; url: string }>> = {
   "/w/tools": [{ name: "origin", url: "https://gitlab.com/org/tools.git" }],
 };
 let layout = FOLDER;
+let mappedKind = "jj";
+const readDir = vi.fn(() => ok([{ name: ".git" }]));
 
 vi.mock("@/platform/ipc", () => ({
   isTauri: () => true,
@@ -18,8 +20,8 @@ vi.mock("@/platform/ipc", () => ({
     return r.data;
   },
   commands: {
-    fsReadDir: () => ok([]),
-    vcsRoots: () => ok(Object.keys(layout).map((root) => ({ root, kind: "jj" }))),
+    fsReadDir: () => readDir(),
+    vcsRoots: () => ok(Object.keys(layout).map((root) => ({ root, kind: mappedKind }))),
     vcsRemotes: (root: string | null) => ok(layout[root ?? ""] ?? []),
     ghAvailability: (repo: string | null) => ghAvailability(repo),
     ghApi: (repo: string | null, req: { endpoint: string; host: string | null }) => ghApi(repo, req),
@@ -298,6 +300,18 @@ describe("standalone jj", () => {
       ),
     );
   }
+  it.each(["git", "jj"])("routes colocated PRs through mapped %s without probing markers", async (kind) => {
+    mappedKind = kind;
+    try {
+      readDir.mockClear();
+      setup("github.com/org/ios");
+      await refreshConnection();
+      expect(needsRemoteDiff()).toBe(kind === "jj");
+      expect(readDir).not.toHaveBeenCalled();
+    } finally {
+      mappedKind = "jj";
+    }
+  });
   it("connects to one remote with no local Git", async () => {
     layout = { "/w/android": FOLDER["/w/android"]! };
     setup();

@@ -12,10 +12,10 @@ import type { Action } from "@/platform/actions";
 
 // Written as "not another system": a context without the keys (before the first status, a
 // window without a project) is Git's, as it was before other systems existed.
-const GIT = "vcsKind != subversion && vcsKind != perforce";
+const GIT = "vcsKind != subversion && vcsKind != perforce && vcsKind != jj && vcsKind != mixed && vcsKind != none";
 const ANY_GIT = "vcsAnyGit != false";
 /** The shelf keeps patches of Git repositories and Subversion working copies. */
-const SHELF = "vcsKind != perforce";
+const SHELF = "vcsKind != perforce && vcsKind != jj && vcsKind != mixed && vcsKind != none";
 const ANY_SHELF = "(vcsAnyGit != false || vcsKind == subversion)";
 export const SUBVERSION = "vcsKind == subversion";
 /** The project has a Subversion working copy, whichever root is selected (Git + SVN projects). */

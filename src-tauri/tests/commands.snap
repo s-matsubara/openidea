@@ -1142,6 +1142,7 @@ vcs_review_apply_commit                      always             project_host bin
 vcs_revision_children                        always             project_host bindings async
 vcs_revision_files                           always             project_host bindings async
 vcs_reword                                   trusted            project_host bindings async
+vcs_rollback_checked                         trusted            project_host bindings async
 vcs_rollback_submodules                      trusted            project_host bindings async
 vcs_roots                                    always             project_host bindings async
 vcs_save_staged_text                         trusted            project_host bindings async

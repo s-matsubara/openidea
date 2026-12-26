@@ -143,18 +143,18 @@ export function currentRepo(): string | null {
  * (Stash, Worktrees) by the `vcsAnyGit` key.
  */
 export function useVcsKind(root?: string | null): VcsKind {
-  return useVcs((s) => kindOf(s, root ?? s.repo ?? s.roots[0]));
+  return useVcs((s) => kindOf(s, root ?? s.repo ?? s.roots[0] ?? s.jjRoots[0]?.root));
 }
 
-/** Hook: the project has a Git repository (or no repository yet): Stash and Worktrees apply. */
+/** Hook: the project has a Git repository: Stash and Worktrees apply. */
 export function useAnyGit(): boolean {
-  return useVcs((s) => !s.roots.length || s.roots.some((root) => kindOf(s, root) === "git"));
+  return useVcs((s) => s.roots.some((root) => kindOf(s, root) === "git"));
 }
 
 /** The version control system of `root`, or of the selected repository. */
 export function vcsKindOf(root?: string | null): VcsKind {
   const s = useVcs.getState();
-  return kindOf(s, root ?? s.repo ?? s.roots[0]);
+  return kindOf(s, root ?? s.repo ?? s.roots[0] ?? s.jjRoots[0]?.root);
 }
 
 /**
@@ -221,6 +221,19 @@ export function unfetchedBranch(
     pending.trackedTip.tracking.branch === tip.tracking.branch
   )
     return pending;
+}
+
+/** Check the original owner, including nested roots omitted from the Git changes view. */
+export function stillOwns(root: string, paths: readonly string[]): boolean {
+  const { roots, jjRoots, kinds } = useVcs.getState();
+  const mapped = [...new Set([...roots, ...jjRoots.map((r) => r.root), ...Object.keys(kinds)])];
+  return (
+    mapped.includes(root) &&
+    paths.every((path) => {
+      const exact = stripSlash(path);
+      return (kinds[exact] === "jj" ? exact : rootOf(path, mapped)) === root;
+    })
+  );
 }
 
 /** Root of the innermost repository containing `path`. */
@@ -514,7 +527,7 @@ function refreshStatus(checkRefs: boolean, scopedRepos?: readonly string[]): Pro
       if (!vcsRoots.length) {
         useVcs.setState({ ...initial, root: s.root, version: s.version, jjRoots, kinds });
         setContext("vcsAvailable", false);
-        setContext("vcsKind", "git");
+        setContext("vcsKind", jjRoots.length ? "jj" : "none");
         setContext("vcsAnyGit", false);
         setContext("vcsAnySvn", false);
         setContext("vcsShallowRepositories", "");
@@ -946,7 +959,11 @@ export async function discoverRoots() {
   if (generation !== projectGeneration || useVcs.getState().available) return;
   useVcs.setState({ kinds: Object.fromEntries(roots.map((r) => [r.root, r.kind ?? "git"])) });
   useVcs.setState({ jjRoots: roots.filter((r) => r.kind === "jj") });
-  if (!roots.length) return;
+  if (!roots.length) {
+    setContext("vcsKind", "none");
+    setContext("vcsAnyGit", false);
+    return;
+  }
   const available = roots.some((r) => r.kind !== "jj");
   useVcs.setState({ available });
   setContext("vcsAvailable", available);
@@ -1007,8 +1024,8 @@ export function installVcsStore(): () => void {
     pendingRepoRoots.clear();
     useVcs.setState({ ...initial, available, root, version: useVcs.getState().version + 1 });
     setContext("vcsAvailable", available);
-    setContext("vcsKind", "git");
-    setContext("vcsAnyGit", true);
+    setContext("vcsKind", "none");
+    setContext("vcsAnyGit", false);
     setContext("vcsAnySvn", false);
     setContext("vcsShallowRepositories", "");
     setContext("vcsLfsRepositories", false);
@@ -1040,7 +1057,12 @@ export function installVcsStore(): () => void {
   });
   const offMappings = onWorkflowSettingsChange(
     (s) => JSON.stringify(s.vcs.mappings),
-    () => scheduleRefresh(0),
+    () => {
+      projectGeneration++;
+      const { available, jjRoots } = useVcs.getState();
+      if (available || jjRoots.length) scheduleRefresh(0);
+      else void discoverRoots();
+    },
   );
   const offSettings = onWorkflowSettingsChange(
     (s) => s.vcs.showDirtyDirectories,

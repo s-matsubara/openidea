@@ -82,8 +82,6 @@ function fileNodeAt<F>(nodes: readonly FileTreeNode<F>[], key: string): FileTree
   return null;
 }
 
-export { copiedRows } from "../fileTree";
-
 /** `nodes` with `prefix` on every key: the same file under two parents of a merge stays two rows. */
 function keyPrefixed<F>(nodes: readonly FileTreeNode<F>[], prefix: string): FileTreeNode<F>[] {
   return nodes.map((n) => ({ ...n, key: `${prefix}${n.key}`, children: keyPrefixed(n.children, prefix) }));

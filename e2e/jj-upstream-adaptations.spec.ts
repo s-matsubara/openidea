@@ -184,7 +184,6 @@ test("changes jj annotate name format through its gutter menu", async ({ workben
   await query.press("Escape");
   await expect(query).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath("jj-annotate-last-name.png"), animations: "disabled" });
-  // Code Vision may have requested its existing Git author hint while opening the file.
   const gitBlameBefore = await ipcCalls(page, "vcs_blame");
   const gitLogBefore = await ipcCalls(page, "vcs_log");
   const jjBefore = (await ipcCalls(page, "vcs_jj_annotate")).length;
@@ -264,7 +263,7 @@ test("compares a jj PNG from Working-copy changes without Git revision reads", a
   await row.dblclick();
   const toolbar = page.getByRole("toolbar", { name: "Image diff" });
   await expect(toolbar).toBeVisible();
-  await toolbar.getByRole("button", { name: "Highlight changed pixels" }).click();
+  await toolbar.getByRole("radio", { name: "Difference" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^1 changed pixel$/i })).toBeVisible();
   await expect(page.getByLabel("Pixel difference mask")).toBeVisible();
   expect(await ipcCalls(page, "vcs_jj_file_diff")).toContainEqual({ path: ROOT + "/status.png", commit: COMMIT });

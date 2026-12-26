@@ -49,6 +49,7 @@ import {
   refreshNow,
   repoName,
   repoOf,
+  stillOwns,
   rootOfKind,
   scheduleRefresh,
   useVcs,
@@ -60,7 +61,7 @@ import unstashStyles from "./UnstashDialog.module.css";
 import { tx, txTemplate } from "@/platform/i18n";
 import type { EarlierAmend } from "./amendTargets";
 import { inspectSubmoduleRollback } from "./submoduleRollback";
-import { bulkStagePaths, hasIndex, isIntentToAdd, stashableRoots, stagingAreaOn } from "./staging";
+import { bulkStagePaths, hasIndex, isIntentToAdd, stashableRoots } from "./staging";
 
 export function firstLine(message: string): string {
   return (
@@ -231,9 +232,28 @@ async function prepareAndCommit(
       sameCommitDraft(draft, useCommit.getState())
     );
   };
-  const requested = stagingAreaOn() ? currentPlan() : null;
+  const requested = currentPlan();
+  const initial = useVcs.getState();
+  const targets = requested.repositories.flatMap((root) =>
+    root && initial.roots.includes(root)
+      ? [
+          {
+            root,
+            kind: vcsKindOf(root),
+            paths: requested.included.filter((f) => repoOf(f.path, initial.roots) === root).map((f) => f.path),
+          },
+        ]
+      : [],
+  );
+  const changed = ({ root, kind, paths }: (typeof targets)[number]) =>
+    vcsKindOf(root) !== kind || !stillOwns(root, paths);
+  const retry = tx("Working copy changed; review the checked files and try again");
   await saveAll();
   await refreshNow();
+  if (targets.some(changed)) {
+    notifications().notify({ group: "vcs", level: "warning", title: retry });
+    return;
+  }
   if (!current()) return;
   const plan = currentPlan();
   if (
@@ -420,8 +440,10 @@ async function prepareAndCommit(
     amend ? "Amend commit" : "Commit",
     async () => {
       const commits: CommittedRepository[] = [];
+      if (targets.some(changed)) throw new Error(retry);
       for (const repo of selection.repositories) {
         const root = repo.root || null;
+        if (targets.some((target) => target.root === root && changed(target))) throw new Error(retry);
         const checkRoot = root ?? useVcs.getState().root;
         const replaced = amend && checkRoot ? (useVcs.getState().heads[checkRoot]?.headCommit ?? null) : null;
         // oxlint-disable-next-line no-await-in-loop -- commits are ordered per repository: each reads its head just before committing, and results are collected in order
@@ -650,21 +672,38 @@ export function rollbackPlan(
   return { unstage, discard };
 }
 
+/** Resolve every selected path against the snapshot from before the dialog opened. */
+export function prepareRollbackTargets() {
+  const { roots, kinds } = useVcs.getState();
+  return (paths: string[]) =>
+    [...new Set(paths)].map((path) => {
+      const root = repoOf(path, roots);
+      if (!root || kinds[root] === "jj")
+        throw new Error(tx("Working copy changed; review the checked files and try again"));
+      return { path, root, kind: kinds[root] ?? "git" };
+    });
+}
+
 export function showRollbackDialog(files: FileStatus[], onDone?: () => void, scope: "all" | "unstaged" = "all") {
   if (!files.length) {
     notifications().notify({ group: "vcs", level: "info", title: "No changes to roll back" });
     onDone?.();
     return;
   }
-  openDialog((close) => <RollbackDialog files={files} onClose={close} onDone={onDone} scope={scope} />);
+  const targets = prepareRollbackTargets();
+  openDialog((close) => (
+    <RollbackDialog targets={targets} files={files} onClose={close} onDone={onDone} scope={scope} />
+  ));
 }
 
 function RollbackDialog({
+  targets,
   files,
   onClose,
   onDone,
   scope,
 }: {
+  targets: ReturnType<typeof prepareRollbackTargets>;
   files: FileStatus[];
   onClose: () => void;
   onDone?: () => void;
@@ -740,17 +779,20 @@ function RollbackDialog({
               document?.release();
             }
           }
-          if (scope === "unstaged") {
-            if (normal.length) await call(commands.vcsRestoreUnstaged(normal.map((file) => stripSlash(file.path))));
-          } else if (normal.length) {
-            const { unstage, discard } = rollbackPlan(normal, deleteAdded);
-            await saveAll();
-            if (unstage.length) await call(commands.vcsUnstage(unstage));
-            if (discard.length) await call(commands.vcsDiscard(discard));
-          }
-          if (gitlinks.size) {
-            await call(commands.vcsRollbackSubmodules([...gitlinks], scope === "all" ? "head" : "index", checkout));
-          }
+          const restore = scope === "unstaged" ? normal.map((file) => stripSlash(file.path)) : [];
+          const { unstage, discard } = rollbackPlan(scope === "all" ? normal : [], deleteAdded);
+          const submodulePaths = [...gitlinks];
+          const request = {
+            targets: targets([...unstage, ...discard, ...restore, ...submodulePaths]),
+            unstage,
+            discard,
+            restore,
+            submodules: submodulePaths,
+            source: scope === "all" ? ("head" as const) : ("index" as const),
+            restoreCheckout: checkout,
+          };
+          if (scope === "all" && normal.length) await saveAll();
+          await call(commands.vcsRollbackChecked(request));
         },
         {
           refresh: false,

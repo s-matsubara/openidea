@@ -483,6 +483,23 @@ it("offers portable checks in the gear and pauses the commit until their result 
   }
 });
 
+it.each([true, false])("stops before committing reassigned files, mapping already changed: %s", async (before) => {
+  const roots = [changesAt("/vault", ["a"]), changesAt("/obsidian", ["inner/c"]), changesAt("/last", ["d"])];
+  const changed = [...roots, changesAt("/obsidian/inner", [])];
+  useVcs.setState({ jjRoots: before ? changed : roots });
+  commit.mockImplementationOnce(async () => {
+    useVcs.setState({ jjRoots: changed });
+    return { status: "ok", data: null };
+  });
+  render(<CommitToolWindow />);
+  fireEvent.mouseDown(screen.getByRole("checkbox", { name: "Select All" }), { button: 0 });
+  fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "example" } });
+  fireEvent.click(screen.getByRole("button", { name: "Commit to 3 repositories" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("try again"));
+  expect(commit).toHaveBeenCalledTimes(before ? 0 : 1);
+  if (!before) expect(screen.getByRole("checkbox", { name: "Select a for commit" })).not.toBeChecked();
+});
+
 it("commits checked paths per root with a shared description and retries only the failure", async () => {
   useVcs.setState({ jjRoots: [changesAt("/vault", ["a", "b"]), changesAt("/obsidian", ["c", "d"])] });
   commit.mockResolvedValueOnce({ status: "ok", data: null });

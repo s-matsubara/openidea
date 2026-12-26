@@ -85,7 +85,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   useI18n.setState({ locale: "en", texts: {} });
   settings(true);
-  useVcs.setState({ available: true, roots: ["/repo"], statusLoaded: true, byPath: new Map(), version: 0 });
+  useVcs.setState({
+    available: true,
+    roots: ["/repo"],
+    kinds: { "/repo": "git" },
+    statusLoaded: true,
+    byPath: new Map(),
+    version: 0,
+  });
   mocks.file.mockResolvedValue({ status: "ok", data: "one\ntwo\nthree" });
   mocks.blame.mockResolvedValue({ status: "ok", data: [alice, bob, uncommitted] });
 });
@@ -130,6 +137,13 @@ describe("inline blame formatting", () => {
 });
 
 describe("current line decoration", () => {
+  it("does not query Git blame when the mapped owner is jj", async () => {
+    useVcs.setState({ kinds: { "/repo": "jj" } });
+    editor();
+    await tick();
+    expect(mocks.blame).not.toHaveBeenCalled();
+  });
+
   it("debounces caret moves and reuses blame for the same document version", async () => {
     const v = editor();
     await vi.advanceTimersByTimeAsync(299);

@@ -2076,7 +2076,8 @@ fn scan_repositories(
     let roots = repository_roots(&snapshot, root, build_cache, trusted);
     match detect_repositories(root, &snapshot, build_cache, trusted) {
         Ok(found) => {
-            apply_repository_scan(root, repos, settings, sink, build_cache, trusted, &roots, found, retried);
+            let scan = RepositoryScan { root, build_cache, trusted, scanned_roots: &roots, found };
+            apply_repository_scan(scan, repos, settings, sink, retried);
             if let Some(watch) = git_metadata {
                 let current = repos.read();
                 for repo in current.all() {
@@ -2100,18 +2101,23 @@ fn detect_repositories(
         .with_git_enabled(settings.vcs.git.enabled, root))
 }
 
+struct RepositoryScan<'a> {
+    root: &'a Path,
+    build_cache: &'a Path,
+    trusted: bool,
+    scanned_roots: &'a [PathBuf],
+    found: Repos,
+}
+
 /// A scan started before detach must not overwrite a newer content-root scan.
 fn apply_repository_scan(
-    root: &Path,
+    scan: RepositoryScan<'_>,
     repos: &RwLock<Repos>,
     settings: &SettingsStore,
     sink: &SharedSink,
-    build_cache: &Path,
-    trusted: bool,
-    scanned_roots: &[PathBuf],
-    found: Repos,
     retried: &AtomicBool,
 ) {
+    let RepositoryScan { root, build_cache, trusted, scanned_roots, found } = scan;
     let mut current = repos.write();
     if repository_roots(&settings.effective(), root, build_cache, trusted) != scanned_roots {
         return;
@@ -5346,17 +5352,14 @@ mod jj_repository_scan_tests {
         let current = RwLock::new(Repos::enclosing_roots(&[kept.clone()]).unwrap());
         let settings = SettingsStore::load(&base.join("config"), Some(&container));
         let sink: SharedSink = Arc::new(ide_core::NullSink);
-        apply_repository_scan(
-            &container,
-            &current,
-            &settings,
-            &sink,
-            &base,
-            true,
-            &before,
-            old_scan,
-            &AtomicBool::default(),
-        );
+        let scan = RepositoryScan {
+            root: &container,
+            build_cache: &base,
+            trusted: true,
+            scanned_roots: &before,
+            found: old_scan,
+        };
+        apply_repository_scan(scan, &current, &settings, &sink, &AtomicBool::default());
         assert_eq!(current.read().roots(), vec![kept]);
     }
 }

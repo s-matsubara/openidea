@@ -4,6 +4,7 @@
  * other people changed them. Blame comes from `vcs_blame`, cached per file
  * and document text; a VCS change (commit, checkout, …) drops the cache.
  */
+import { argKeys } from "@/platform/actions";
 import type { Text } from "@codemirror/state";
 import { call, commands, isTauri, onIdeEvent, type BlameLine } from "@/platform/ipc";
 import { dateFormatOptions, formatDay } from "@/platform/dateFormat";
@@ -86,6 +87,7 @@ export function onBlameInvalidated(listener: () => void): () => void {
  * version control (remembered until the next VCS change).
  */
 export function blameFor(path: string, text: Text): Promise<BlameLine[] | null> {
+  if (argKeys(path).vcsKind === "jj") return Promise.resolve(null);
   watchVcs();
   const hit = cache.get(path);
   if (hit && (hit.text === text || hit.text === null)) return hit.lines;

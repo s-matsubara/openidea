@@ -3,6 +3,7 @@
  * first use: action implementations, the connection and review-mode tracking, review in
  * the diff viewer.
  */
+import { onWorkflowSettingsChange } from "@/platform/workflowSettings";
 import type { ActionContext } from "@/platform/actions";
 import { getContext, setContext } from "@/platform/context";
 import { useProject } from "@/platform/project";
@@ -134,6 +135,13 @@ export function activate(): () => void {
         void reloadList();
       }
     }),
+    onWorkflowSettingsChange(
+      (s) => JSON.stringify(s.vcs.mappings),
+      () => {
+        clearDiffCache();
+        if (useGhRepository.getState().connection || useGhRepository.getState().checking) void refreshConnection();
+      },
+    ),
     useGhProjectAccount.subscribe((s, prev) => {
       sync();
       if (s.revision !== prev.revision) {

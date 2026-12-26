@@ -3017,6 +3017,11 @@ export const commands = {
 	 *  working tree.
 	 */
 	vcsReword: (repo: string | null, commit: string, message: string) => typedError<HeadChange, IdeError>(__TAURI_INVOKE("vcs_reword", { repo, commit, message })),
+	/**
+	 *  Validate every phase before unstaging anything. Keep the original grouping even
+	 *  when another mapping is applied while Local History is recording a snapshot.
+	 */
+	vcsRollbackChecked: (request: RollbackRequest) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_rollback_checked", { request })),
 	vcsRollbackSubmodules: (paths: string[], source: SubmoduleRollbackSource, restoreCheckout: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_rollback_submodules", { paths, source, restoreCheckout })),
 	/**  The project's repositories, the primary one first. */
 	vcsRoots: () => typedError<VcsRoot[], IdeError>(__TAURI_INVOKE("vcs_roots")),
@@ -15684,6 +15689,23 @@ export type Risk =
 "medium" | 
 /**  Separate dialog: "equivalent to running arbitrary code on this machine". */
 "high";
+
+export type RollbackRequest = {
+	targets: RollbackTarget[],
+	unstage: string[],
+	discard: string[],
+	restore: string[],
+	submodules: string[],
+	source: SubmoduleRollbackSource,
+	restoreCheckout: boolean,
+};
+
+/**  The owner shown when Rollback opened, before confirmation and document saves. */
+export type RollbackTarget = {
+	path: string,
+	root: string,
+	kind: VcsKind,
+};
 
 export type RootKind = "source" | "test" | "resources" | "testResources" | "excluded";
 

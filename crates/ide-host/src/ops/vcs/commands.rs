@@ -927,11 +927,10 @@ fn jj_checked_repo<'a>(
         .iter()
         .find(|r| r.root() == root && r.kind() == VcsKind::Jj)
         .ok_or_else(|| ide_core::IdeError::invalid("Commit root is not a project Jujutsu repository"))?;
-    if paths
-        .iter()
-        .any(|path| repos.for_path(path).is_none_or(|owner| owner.root() != root) || project.backend_of(path).is_some())
-    {
-        return Err(ide_core::IdeError::invalid("Commit target belongs to another repository"));
+    if paths.iter().any(|path| repos.require_owner(root, path).is_err() || project.backend_of(path).is_some()) {
+        return Err(ide_core::IdeError::invalid(
+            "Commit target belongs to another repository. Review the selected files and try again.",
+        ));
     }
     Ok(repo)
 }
@@ -1008,14 +1007,12 @@ pub async fn vcs_jj_restore_files(
         }
         let copy = repo.jj_working_copy()?;
         for file in &copy.files {
-            if paths.iter().any(|p| p == file.path.as_ref()) {
-                if let Some(source) = &file.renamed_from {
-                    if repos.for_path(&root.join(source)).is_none_or(|owner| owner.root() != root)
-                        || project.backend_of(&root.join(source)).is_some()
-                    {
-                        return Err(ide_core::IdeError::invalid("Rename source belongs to another repository"));
-                    }
-                }
+            if paths.iter().any(|p| p == file.path.as_ref())
+                && let Some(source) = &file.renamed_from
+                && (repos.require_owner(&root, Path::new(source)).is_err()
+                    || project.backend_of(&root.join(source)).is_some())
+            {
+                return Err(ide_core::IdeError::invalid("Rename source belongs to another repository"));
             }
         }
         // Rename sources may also be affected; refuse all dirty documents in this
@@ -2122,6 +2119,119 @@ pub async fn vcs_save_staged_text(
     .await
 }
 
+/// The owner shown when Rollback opened, before confirmation and document saves.
+#[derive(Clone, Serialize, Deserialize, Type)]
+pub struct RollbackTarget {
+    pub path: PathBuf,
+    pub root: PathBuf,
+    pub kind: VcsKind,
+}
+
+#[derive(Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackRequest {
+    pub targets: Vec<RollbackTarget>,
+    pub unstage: Vec<PathBuf>,
+    pub discard: Vec<PathBuf>,
+    pub restore: Vec<PathBuf>,
+    pub submodules: Vec<PathBuf>,
+    pub source: SubmoduleRollbackSource,
+    pub restore_checkout: bool,
+}
+
+fn rollback_changed() -> ide_core::IdeError {
+    ide_core::IdeError::invalid("Directory Mappings changed. Review the selected files and try again.")
+}
+
+impl RollbackTarget {
+    fn check(&self, project: &Project, repos: &Repos) -> IdeResult<()> {
+        if let Some(backend) = project.backend_of(&self.path) {
+            if backend.root() != self.root || backend.kind() != self.kind {
+                return Err(rollback_changed());
+            }
+        } else {
+            let repo = repos.at_root(&self.root).ok_or_else(rollback_changed)?;
+            if self.kind != VcsKind::Git || repo.kind() != self.kind {
+                return Err(rollback_changed());
+            }
+            repo.require_git()?;
+            repos.require_owner(&self.root, &self.path)?;
+        }
+        Ok(())
+    }
+}
+
+/// Validate every phase before unstaging anything. Keep the original grouping even
+/// when another mapping is applied while Local History is recording a snapshot.
+#[command(trust = trusted)]
+pub async fn vcs_rollback_checked(host: &Host, window: &str, request: RollbackRequest) -> IdeResult<()> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    blocking(move || {
+        let repos = project.repos();
+        let mut owners = BTreeMap::new();
+        for target in &request.targets {
+            target.check(&project, &repos)?;
+            if owners.insert(&target.path, target).is_some() {
+                return Err(rollback_changed());
+            }
+        }
+        let group = |paths: &[PathBuf], git_only: bool| -> IdeResult<_> {
+            let mut groups: Vec<(&RollbackTarget, Vec<PathBuf>)> = Vec::new();
+            for path in paths {
+                let target = *owners.get(path).ok_or_else(rollback_changed)?;
+                if git_only && target.kind != VcsKind::Git {
+                    return Err(rollback_changed());
+                }
+                if let Some((_, mine)) = groups.iter_mut().find(|(t, _)| t.root == target.root) {
+                    mine.push(path.clone());
+                } else {
+                    groups.push((target, vec![path.clone()]));
+                }
+            }
+            // As in per_backend, non-Git working copies run first.
+            groups.sort_by_key(|(t, _)| t.kind == VcsKind::Git);
+            Ok(groups)
+        };
+        let unstage = group(&request.unstage, false)?;
+        let discard = group(&request.discard, false)?;
+        let restore = group(&request.restore, true)?;
+        let submodules = group(&request.submodules, true)?;
+        type RollbackOperation<'a> = dyn Fn(&dyn Backend, &[PathBuf]) -> IdeResult<()> + 'a;
+        let run = |groups: Vec<(&RollbackTarget, Vec<PathBuf>)>,
+                   label: Option<&str>,
+                   operation: &RollbackOperation<'_>|
+         -> IdeResult<()> {
+            for (target, paths) in groups {
+                project.with_backend_recorded(Some(&target.root), label, |backend| {
+                    if backend.kind() != target.kind {
+                        return Err(rollback_changed());
+                    }
+                    let current = project.repos();
+                    for path in &paths {
+                        owners[path].check(&project, &current)?;
+                    }
+                    operation(backend, &paths)
+                })?;
+            }
+            Ok(())
+        };
+        run(unstage, None, &|backend, paths| backend.unstage(paths))?;
+        run(discard, Some("Rollback"), &|backend, paths| backend.discard(paths))?;
+        run(restore, Some("Rollback"), &|backend, paths| {
+            backend.as_git().ok_or_else(rollback_changed)?.restore_unstaged(paths)
+        })?;
+        run(submodules, Some("Rollback"), &|backend, paths| {
+            let repo = backend.as_git().ok_or_else(rollback_changed)?;
+            for path in paths {
+                repo.rollback_submodule(path, request.source, request.restore_checkout)?;
+            }
+            Ok(())
+        })
+    })
+    .await
+}
+
 #[command(trust = trusted)]
 pub async fn vcs_discard(host: &Host, window: &str, paths: Vec<PathBuf>) -> IdeResult<()> {
     host.require_trust(window)?;
@@ -2169,6 +2279,29 @@ pub async fn vcs_commit(
     let project = host.project(window)?;
     blocking(move || {
         project.with_backend_recorded(repo.as_deref(), None, |r| {
+            if r.kind() == VcsKind::Git {
+                let repos = project.repos();
+                if repos.at_root(r.root()).is_none_or(|repo| repo.kind() != VcsKind::Git) {
+                    return Err(ide_core::IdeError::invalid(
+                        "Directory Mappings changed. Review the commit and try again.",
+                    ));
+                }
+                for path in
+                    options.stage.iter().chain(&options.exclude).chain(options.partial.iter().map(|file| &file.path))
+                {
+                    repos.require_owner(r.root(), &path.0)?;
+                }
+                // Already-staged files enter a commit implicitly. Only nested mappings
+                // can take them away while the prepared root is still registered.
+                if repos.all().iter().any(|other| other.root() != r.root() && other.root().starts_with(r.root())) {
+                    for file in r.status()?.iter().filter(|file| file.staged.is_some()) {
+                        repos.require_owner(r.root(), &file.path.0)?;
+                        if let Some(source) = &file.renamed_from {
+                            repos.require_owner(r.root(), Path::new(source))?;
+                        }
+                    }
+                }
+            }
             r.commit(&message, &options, &|path| project.vcs_encoding(path, None))
         })
     })
@@ -4647,6 +4780,7 @@ ide_command::domain!(
     vcs_unshelve,
     vcs_unstage,
     vcs_restore_unstaged,
+    vcs_rollback_checked,
     vcs_rollback_submodules,
     vcs_worktree_include,
     vcs_worktrees,

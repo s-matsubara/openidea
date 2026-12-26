@@ -212,7 +212,8 @@ export interface GitMenuContext {
  */
 /** The label of the shared version control submenu: the system of `paths`' root, else the selected root's. */
 export function vcsMenuLabel(paths?: readonly string[]): string {
-  return contextFor(paths?.length ? [...paths] : undefined).vcsKind === "subversion" ? "Subversion" : "Git";
+  const kind = contextFor(paths?.length ? [...paths] : undefined).vcsKind;
+  return kind === "jj" ? "Jujutsu" : kind === "subversion" ? "Subversion" : "Git";
 }
 
 export function gitMenuItems({ paths, dirs, file, ignore, editorSelection }: GitMenuContext): MenuItem[] {

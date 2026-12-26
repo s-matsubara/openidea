@@ -32,7 +32,7 @@ vi.mock("@/platform/ipc", async (importOriginal) => {
   };
 });
 
-import { addToVcsTargets, rollbackPlan } from "../changeOps";
+import { addToVcsTargets, prepareRollbackTargets, rollbackPlan } from "../changeOps";
 import { commitRepos, planCommit, renamedFromPath } from "../changes";
 import { refsSignature } from "../logStore";
 import { newestFirst } from "../operations";
@@ -125,6 +125,23 @@ describe("commit plan and rollback with renames", () => {
     const plan = planCommit([renamed], new Map([[renamed.path, "none"]]));
     expect(plan.exclude).toEqual(["/p/src/new.ts", "/p/src/old.ts"]);
     expect(plan.included).toEqual([]);
+  });
+
+  it("retains the original rollback owners across confirmation and save", () => {
+    const before = useVcs.getState();
+    try {
+      useVcs.setState({ roots: ["/p"], kinds: { "/p": "git" } });
+      const targets = prepareRollbackTargets();
+      useVcs.setState({ roots: ["/p", "/p/src"], kinds: { "/p": "git", "/p/src": "git" } });
+      const paths = rollbackPlan([renamed], false);
+      expect(targets([...paths.unstage, ...paths.discard])).toEqual([
+        { root: "/p", path: "/p/src/new.ts", kind: "git" },
+        { root: "/p", path: "/p/src/old.ts", kind: "git" },
+      ]);
+      expect(() => targets(["/other/file"])).toThrow(/try again/);
+    } finally {
+      useVcs.setState(before);
+    }
   });
 
   it("rolls back renames on both paths and keeps added files unless asked", () => {

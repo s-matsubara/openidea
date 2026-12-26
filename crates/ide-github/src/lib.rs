@@ -10,6 +10,12 @@ mod jj_tests {
     use super::*;
 
     #[test]
+    fn mapped_kind_selects_remote_probe() {
+        assert!(needs_explicit_target(ide_vcs::VcsKind::Jj));
+        assert!(!needs_explicit_target(ide_vcs::VcsKind::Git));
+    }
+
+    #[test]
     fn explicit_jj_target() {
         let mut seen = Vec::new();
         let targets = ["github.com/untrusted/repo", "git.example.org/org/missing", "git.example.org/org/live"];
@@ -121,12 +127,9 @@ fn parse<T>(r: serde_json::Result<T>) -> IdeResult<T> {
     r.map_err(|e| IdeError::new(ide_core::error::ErrorKind::Protocol, format!("unexpected gh output: {e}")))
 }
 
-/// The repository of `root`, free to execute: the host runs the `gh_*` commands only in a
-/// trusted project.
-fn trusted_repo(root: &Path) -> IdeResult<Repo> {
-    let repo = Repo::discover(root)?.ok_or_else(|| IdeError::invalid("not a git repository"))?;
-    repo.set_execution_allowed(true);
-    Ok(repo)
+// A colocated jj workspace also needs its configured remote, independent of .git.
+fn needs_explicit_target(kind: ide_vcs::VcsKind) -> bool {
+    kind == ide_vcs::VcsKind::Jj
 }
 
 // Never forward a configured URL (it may include credentials) or arbitrary CLI options.
@@ -180,14 +183,13 @@ fn view_args(target: Option<&str>) -> Vec<&str> {
 }
 
 /// Whether gh is installed and signed in, and which GitHub repository `root` maps to.
-pub fn availability(root: &Path) -> GhAvailability {
+pub fn availability(repo: &Repo) -> GhAvailability {
+    let root = repo.root();
     if gh_executable().is_none() {
         return GhAvailability::NotInstalled;
     }
-    // gh cannot discover a repository from a standalone jj working directory.
-    let standalone = root.join(".jj").is_dir() && !root.join(".git").exists();
-    let targets = if standalone {
-        let Ok(remotes) = trusted_repo(root).and_then(|repo| repo.remotes()) else {
+    let targets = if needs_explicit_target(repo.kind()) {
+        let Ok(remotes) = repo.remotes() else {
             return GhAvailability::Error { message: "Could not read jj Git remotes".into() };
         };
         let targets: Vec<_> =
@@ -424,7 +426,7 @@ pub struct PrDiffRevisions {
 /// then returns the revisions to compare.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_diff(
-    root: &Path,
+    repo: &Repo,
     number: u32,
     head_oid: &str,
     base_oid: &str,
@@ -433,7 +435,7 @@ pub fn prepare_diff(
     cancel: &CancellationToken,
     on_output: &dyn Fn(String),
 ) -> IdeResult<PrDiffRevisions> {
-    let repo = trusted_repo(root)?;
+    repo.require_git()?;
     if !repo.has_commit(head_oid) || !repo.has_commit(base_oid) {
         let remotes = repo.remotes()?;
         let remote = remote_for(&remotes, name_with_owner)

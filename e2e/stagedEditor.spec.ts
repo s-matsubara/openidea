@@ -578,7 +578,7 @@ test("rolls back selected unstaged rows and can stage a path without its content
         { path: tracked, relPath: "build.gradle.kts", staged: "modified", unstaged: "modified" },
         { path: untracked, relPath: "fresh.txt", staged: null, unstaged: "untracked" },
       ];
-      h.vcs_restore_unstaged = () => null;
+      h.vcs_rollback_checked = () => null;
       h.vcs_stage_without_content = () => null;
       const project = "/src/platform/project.ts";
       const { useProject } = await import(/* @vite-ignore */ project);
@@ -606,7 +606,21 @@ test("rolls back selected unstaged rows and can stage a path without its content
   const dialog = page.getByRole("dialog", { name: "Rollback Unstaged Changes" });
   await expect(dialog).toContainText("build.gradle.kts");
   await dialog.getByRole("button", { name: "Rollback", exact: true }).click();
-  await expect.poll(() => ipcCalls(page, "vcs_restore_unstaged")).toEqual([{ paths: [tracked] }]);
+  await expect
+    .poll(() => ipcCalls(page, "vcs_rollback_checked"))
+    .toEqual([
+      {
+        request: {
+          targets: [{ path: tracked, root, kind: "git" }],
+          unstage: [],
+          discard: [],
+          restore: [tracked],
+          submodules: [],
+          source: "index",
+          restoreCheckout: true,
+        },
+      },
+    ]);
   await expect.poll(() => ipcCalls(page, "vcs_unstage")).toEqual([]);
   await expect.poll(() => ipcCalls(page, "vcs_discard")).toEqual([]);
 

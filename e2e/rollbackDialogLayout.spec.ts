@@ -21,8 +21,7 @@ test("Rollback fits a short window and scopes its options to checked files", asy
       h.vcs_branch_info = () => branch;
       h.vcs_roots = () => [{ root, ...branch }];
       h.vcs_status = () => status;
-      h.vcs_unstage = () => null;
-      h.vcs_discard = () => null;
+      h.vcs_rollback_checked = () => null;
 
       const storeModule = "/src/features/vcs/store.ts";
       const { useVcs } = await import(/* @vite-ignore */ storeModule);
@@ -89,9 +88,29 @@ test("Rollback fits a short window and scopes its options to checked files", asy
   await tree.getByRole("checkbox", { name: "Include merchant-settlement-batch-1.txt", exact: true }).check();
   await expect(status).toHaveText("1 modified");
   await expect(deleteCopies).toBeDisabled();
+  // Enabling a nested Git root must not change the owner sent for the reviewed file.
+  await page.evaluate(async (root) => {
+    const storeModule = "/src/features/vcs/store.ts";
+    const { useVcs } = await import(/* @vite-ignore */ storeModule);
+    useVcs.setState({ roots: [root, root + "/ledger"] });
+  }, root);
   await rollback.click();
   await expect(dialog).toBeHidden();
-  await expect.poll(() => ipcCalls(page, "vcs_discard")).toEqual([{ paths: [modified[0]] }]);
+  await expect
+    .poll(() => ipcCalls(page, "vcs_rollback_checked"))
+    .toEqual([
+      {
+        request: {
+          targets: [{ path: modified[0], root, kind: "git" }],
+          unstage: [],
+          discard: [modified[0]],
+          restore: [],
+          submodules: [],
+          source: "head",
+          restoreCheckout: true,
+        },
+      },
+    ]);
   expect(await ipcCalls(page, "vcs_unstage")).toEqual([]);
 });
 
@@ -116,7 +135,7 @@ test("a selected submodule can restore the parent index and checkout separately"
             ? { mode: "160000", gitlink: entry.rev === "HEAD" ? "a" : entry.rev === ":0" ? "b" : "c" }
             : null,
         );
-      h.vcs_rollback_submodules = () => null;
+      h.vcs_rollback_checked = () => null;
       const storeModule = "/src/features/vcs/store.ts";
       const contextModule = "/src/platform/context.ts";
       const actionsModule = "/src/platform/actions.ts";
@@ -136,8 +155,20 @@ test("a selected submodule can restore the parent index and checkout separately"
   await checkout.uncheck();
   await dialog.getByRole("button", { name: "Rollback", exact: true }).click();
   await expect
-    .poll(() => ipcCalls(page, "vcs_rollback_submodules"))
-    .toEqual([{ paths: [path], source: "head", restoreCheckout: false }]);
+    .poll(() => ipcCalls(page, "vcs_rollback_checked"))
+    .toEqual([
+      {
+        request: {
+          targets: [{ path, root, kind: "git" }],
+          unstage: [],
+          discard: [],
+          restore: [],
+          submodules: [path],
+          source: "head",
+          restoreCheckout: false,
+        },
+      },
+    ]);
   expect(await ipcCalls(page, "vcs_unstage")).toEqual([]);
   expect(await ipcCalls(page, "vcs_discard")).toEqual([]);
 });
@@ -150,8 +181,10 @@ test("Rollback unstages intent-to-add before any requested deletion", async ({ w
     await page.evaluate(async (path) => {
       const { handlers, calls } = window.__ipc;
       calls.length = 0;
-      handlers.vcs_unstage = () => null;
-      handlers.vcs_discard = () => null;
+      handlers.vcs_rollback_checked = () => null;
+      const storeModule = "/src/features/vcs/store.ts";
+      const { useVcs } = await import(/* @vite-ignore */ storeModule);
+      useVcs.setState({ roots: ["/dev/acme-api"] });
       const module = "/src/features/vcs/changeOps.tsx";
       const { showRollbackDialog } = await import(/* @vite-ignore */ module);
       showRollbackDialog([{ path, relPath: "NewFile.java", staged: null, unstaged: "added", renamedFrom: null }]);
@@ -163,11 +196,20 @@ test("Rollback unstages intent-to-add before any requested deletion", async ({ w
     if (remove) await checkbox.check();
     await dialog.getByRole("button", { name: "Rollback", exact: true }).click();
     await expect(dialog).toBeHidden();
-    const unstage = { cmd: "vcs_unstage", args: { paths: [path] } };
     await expect
-      .poll(() =>
-        page.evaluate(() => window.__ipc.calls.filter(({ cmd }) => cmd === "vcs_unstage" || cmd === "vcs_discard")),
-      )
-      .toEqual(remove ? [unstage, { cmd: "vcs_discard", args: { paths: [path] } }] : [unstage]);
+      .poll(() => ipcCalls(page, "vcs_rollback_checked"))
+      .toEqual([
+        {
+          request: {
+            targets: [{ path, root: "/dev/acme-api", kind: "git" }],
+            unstage: [path],
+            discard: remove ? [path] : [],
+            restore: [],
+            submodules: [],
+            source: "head",
+            restoreCheckout: true,
+          },
+        },
+      ]);
   }
 });

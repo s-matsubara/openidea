@@ -496,6 +496,115 @@ async fn patches_read_and_write_the_requested_repository() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rollback_does_not_retarget_a_prepared_file_after_enabling_a_nested_git_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
+    let root = base.join("project");
+    let child = root.join("inner");
+    let path = child.join("file");
+    let first = root.join("first");
+    std::fs::create_dir_all(&child).unwrap();
+    git(&root, &["init", "-b", "main"]);
+    std::fs::write(&path, "parent index").unwrap();
+    std::fs::write(&first, "first index").unwrap();
+    git(&root, &["add", "."]);
+    let host = Host::new(common::host_config(&base));
+    host.trust.decide(&root, true, false).unwrap();
+    let project = host.open_project("main", &root).unwrap();
+    project.refresh_repositories();
+    let targets = [&first, &path]
+        .into_iter()
+        .map(|file| {
+            let repos = project.repos();
+            let repo = repos.for_path(file).unwrap();
+            assert_eq!(repo.root(), root);
+            vcs::RollbackTarget { path: file.clone(), root: repo.root().to_owned(), kind: repo.kind() }
+        })
+        .collect::<Vec<_>>();
+    git(&child, &["init", "-b", "main"]);
+    std::fs::write(&path, "child index").unwrap();
+    git(&child, &["add", "file"]);
+    std::fs::write(&first, "first worktree").unwrap();
+    std::fs::write(&path, "unsaved edits").unwrap();
+    project.refresh_repositories();
+    assert_eq!(project.repos().for_path(&path).unwrap().root(), child);
+    let files = vec![first.clone(), path.clone()];
+    for (unstage, discard, restore, submodules) in [
+        (files.clone(), vec![], vec![], vec![]),
+        (vec![], files.clone(), vec![], vec![]),
+        (vec![], vec![], files.clone(), vec![]),
+        (vec![first.clone()], vec![path.clone()], vec![], vec![]),
+        (vec![first.clone()], vec![], vec![], vec![path.clone()]),
+    ] {
+        let request = vcs::RollbackRequest {
+            targets: targets.clone(),
+            unstage,
+            discard,
+            restore,
+            submodules,
+            source: ide_vcs::SubmoduleRollbackSource::Head,
+            restore_checkout: true,
+        };
+        let err = vcs::vcs_rollback_checked(&host, "main", request).await.unwrap_err();
+        assert!(err.message.contains("Directory Mappings"), "{}", err.message);
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "first worktree");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "unsaved edits");
+        assert_eq!(git(&root, &["show", ":first"]), "first index");
+        assert_eq!(git(&root, &["show", ":inner/file"]), "parent index");
+        assert_eq!(git(&child, &["show", ":file"]), "child index");
+    }
+    let request = vcs::RollbackRequest {
+        targets: vec![targets[0].clone()],
+        unstage: vec![],
+        discard: vec![],
+        restore: vec![first.clone()],
+        submodules: vec![],
+        source: ide_vcs::SubmoduleRollbackSource::Index,
+        restore_checkout: false,
+    };
+    vcs::vcs_rollback_checked(&host, "main", request).await.unwrap();
+    assert_eq!(std::fs::read_to_string(first).unwrap(), "first index");
+    host.close_project("main");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_commit_rechecks_nested_ownership_before_staging() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
+    let root = base.join("project");
+    let child = root.join("inner");
+    std::fs::create_dir_all(&child).unwrap();
+    git(&root, &["init", "-b", "main"]);
+    let file = child.join("file");
+    std::fs::write(&file, "original").unwrap();
+    git(&root, &["config", "commit.gpgSign", "false"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "user.email", "test@example.com"]);
+    git(&root, &["add", "inner/file"]);
+    let host = Host::new(common::host_config(&base));
+    host.trust.decide(&root, true, false).unwrap();
+    let project = host.open_project("main", &root).unwrap();
+    project.refresh_repositories();
+    assert_eq!(project.repos().for_path(&file).unwrap().root(), root);
+    git(&child, &["init", "-b", "main"]);
+    project.refresh_repositories();
+    assert_eq!(project.repos().for_path(&file).unwrap().root(), child);
+
+    for path in [file.clone(), "inner/file".into()] {
+        let options = ide_vcs::CommitOptions { stage: vec![ide_core::IpcPath(path)], ..Default::default() };
+        let err = vcs::vcs_commit(&host, "main", Some(root.clone()), "message".into(), options).await.unwrap_err();
+        assert!(err.message.contains("Directory Mappings"), "{}", err.message);
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
+    // Files already in the index are implicit in CommitOptions.
+    let err =
+        vcs::vcs_commit(&host, "main", Some(root.clone()), "message".into(), Default::default()).await.unwrap_err();
+    assert!(err.message.contains("Directory Mappings"), "{}", err.message);
+    assert_eq!(git(&root, &["diff", "--cached", "--name-only"]), "inner/file");
+    host.close_project("main");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jj_roots_reject_git_operations_before_mutation() {
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
