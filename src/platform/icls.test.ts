@@ -126,16 +126,19 @@ describe(".icls schemes", () => {
     expect(go).toContain("--syn-go-local-variable-italic: italic !important");
     expect(go).toContain("--syn-go-type-reference: #6fafbd !important");
     const json = scope('.cm-editor[data-language="JSON"], .cm-editor [data-language="JSON"]');
-    expect(json).toContain("--syn-property: #728eba !important");
+    expect(json).toContain("--syn-json-property-key: #728eba !important");
     expect(json).toContain("--syn-keyword: #8e7eba !important");
-    const exported = parseIcls(exportIcls("custom-iceberg", customs)).scheme;
+    const xml = exportIcls("custom-iceberg", customs);
+    expect(xml.match(/name="JSON\.KEYWORD"/g)).toHaveLength(1);
+    expect(xml.match(/name="JSON\.PROPERTY_KEY"/g)).toHaveLength(1);
+    const exported = parseIcls(xml).scheme;
     for (const id of [
       "go.localVariable",
       "go.typeReference",
       "go.exportedField",
       "go.unexportedField",
-      "json.propertyKey",
-      "json.keyword",
+      "jsonPropertyKey",
+      "jsonKeyword",
     ])
       expect(exported.attributes[id]).toEqual(scheme.attributes[id]);
   });
@@ -688,6 +691,23 @@ describe(".icls schemes", () => {
     const roundTrip = parseIcls(exportIcls("custom-effects", { "custom-effects": imported })).scheme;
     expect(roundTrip.attributes["java.docCommentTag"]).toEqual(imported.attributes["java.docCommentTag"]);
     expect(roundTrip.attributes["java.string"]).toEqual(imported.attributes["java.string"]);
+  });
+
+  it("imports IntelliJ's JSON keys onto the JSON page only", () => {
+    const xml = `<scheme name="Json"><attributes>
+      <option name="JSON.PROPERTY_KEY"><value><option name="FOREGROUND" value="112233"/></value></option>
+      <option name="JSON.INVALID_ESCAPE"><value><option name="FOREGROUND" value="aa0000"/></value></option>
+      <option name="JSON.COLON"><value><option name="FOREGROUND" value="334455"/></value></option>
+      <option name="DEFAULT_KEYWORD"><value><option name="FOREGROUND" value="ff0000"/></value></option>
+    </attributes></scheme>`;
+    const attrs = parseIcls(xml).scheme.attributes;
+    expect(attrs.jsonPropertyKey?.foreground).toBe("#112233");
+    expect(attrs.jsonInvalidEscape?.foreground).toBe("#aa0000");
+    expect(attrs.jsonColon?.foreground).toBe("#334455");
+    expect(attrs.keyword?.foreground).toBe("#ff0000");
+    const imported = importScheme({}, parseIcls(xml).scheme);
+    const roundTrip = parseIcls(exportIcls(imported.id, imported.customs)).scheme.attributes;
+    expect(roundTrip.jsonPropertyKey?.foreground).toBe("#112233");
   });
 
   it("imports PyCharm dot keys after shared defaults without inherited font effects", () => {

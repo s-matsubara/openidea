@@ -90,6 +90,15 @@ pub async fn web_browser_remove(state: State<'_, AppState>, id: String) -> IdeRe
     blocking(move || registry.remove(&id)).await
 }
 
+/// Opens `html`, a page that is no file (an HTTP response), in the default browser.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn web_open_html(state: State<'_, AppState>, html: String) -> IdeResult<()> {
+    let url = state.host.web.html_url(html).await?;
+    blocking(move || ide_web::open(&url, None)).await
+}
+
 ide_command::desktop_domain!(
     web_browsers,
     web_browser_icon,
@@ -98,6 +107,7 @@ ide_command::desktop_domain!(
     web_browser_remove,
     web_file_api_confirm,
     web_open,
+    web_open_html,
     web_serves_page,
     web_server_open,
     web_server_start,

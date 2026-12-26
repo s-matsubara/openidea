@@ -1,3 +1,4 @@
+import { rustGenerateRange } from "./generate";
 import type { SyntaxNode } from "@lezer/common";
 import type { RustColorRole } from "@/platform/rustColors";
 import {
@@ -159,6 +160,7 @@ const RUST_CLASS: Record<string, string> = {
 };
 
 const rustSemantics: LanguageSemantics = {
+  generateRange: rustGenerateRange,
   tokenClasses(token) {
     const { type, modifiers, classes } = token;
     const builtin = classes.indexOf("cm-sem-builtin");

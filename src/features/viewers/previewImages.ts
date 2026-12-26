@@ -1,5 +1,5 @@
 import { call, commands, onIdeEvent } from "@/platform/ipc";
-import { isSameOrInside } from "@/platform/paths";
+import { insideAnyOf } from "@/platform/paths";
 
 /** Local images by absolute path (data URLs), shared by all previews. */
 const imageCache = new Map<string, { url: Promise<string>; size: number }>();
@@ -13,25 +13,22 @@ const PREFETCH_PX = 600;
 
 interface ActiveLoader {
   uses(path: string): boolean;
-  changed(paths: readonly string[]): void;
+  changed(isChanged: (path: string) => boolean): void;
 }
 const loaders = new Set<ActiveLoader>();
 let offFs: (() => void) | null = null;
 
 const inUse = (path: string) => [...loaders].some((loader) => loader.uses(path));
 
-function matchesChanged(path: string, changed: readonly string[]): boolean {
-  return changed.some((entry) => isSameOrInside(path, entry));
-}
-
 function ensureWatching(): void {
   offFs ??= onIdeEvent("fsChanged", (e) => {
     const changed = [...e.created, ...e.modified, ...e.removed];
     if (!changed.length) return;
+    const isChanged = insideAnyOf(changed);
     for (const cached of [...imageCache.keys()]) {
-      if (matchesChanged(cached, changed)) imageCache.delete(cached);
+      if (isChanged(cached)) imageCache.delete(cached);
     }
-    for (const loader of [...loaders]) loader.changed(changed);
+    for (const loader of [...loaders]) loader.changed(isChanged);
   });
 }
 
@@ -68,8 +65,9 @@ export function imageUrl(path: string): Promise<string> {
 /** Refresh previews outside watch roots on return, and when excluded folders change. */
 export function registerPreviewImageChanges(): () => void {
   const notify = (changed: readonly string[]) => {
-    for (const cached of [...imageCache.keys()]) if (matchesChanged(cached, changed)) imageCache.delete(cached);
-    for (const loader of [...loaders]) loader.changed(changed);
+    const isChanged = insideAnyOf(changed);
+    for (const cached of [...imageCache.keys()]) if (isChanged(cached)) imageCache.delete(cached);
+    for (const loader of [...loaders]) loader.changed(isChanged);
   };
   const onFocus = () => notify([...imageCache.keys()]);
   const off = onIdeEvent("excludedDirsChanged", ({ dirs }) => notify(dirs));
@@ -243,9 +241,9 @@ export function createPreviewImageLoader(
       const group = groups.get(path);
       return !!group && (group.held || group.near.size > 0);
     },
-    changed(paths) {
+    changed(isChanged) {
       for (const group of groups.values()) {
-        if (!matchesChanged(group.path, paths)) continue;
+        if (!isChanged(group.path)) continue;
         group.gen++;
         if (group.near.size) queue.set(group, 0);
       }

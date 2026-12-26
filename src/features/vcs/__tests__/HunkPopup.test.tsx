@@ -10,14 +10,15 @@ import { closeHunkPopup, installHunkPopup, openHunkPopup } from "../HunkPopup";
 import { useVcs } from "../store";
 import type { LineHunk } from "@/bindings";
 
+const vcsFileMode = vi.hoisted(() => vi.fn().mockResolvedValue("100644"));
 const execute = vi.hoisted(() => vi.fn());
 const copy = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@/platform/clipboard", () => ({ writeClipboardText: copy }));
 vi.mock("@/platform/ipc", async (original) => ({
   ...(await original<typeof import("@/platform/ipc")>()),
   isTauri: () => true,
-  call: () => new Promise(() => {}),
-  commands: { vcsLineHunks: () => undefined },
+  call: (result: Promise<unknown>) => result,
+  commands: { vcsLineHunks: () => new Promise(() => {}), vcsFileMode },
 }));
 vi.mock("@/platform/actions", async (original) => ({
   ...(await original<typeof import("@/platform/actions")>()),
@@ -75,6 +76,7 @@ function open(jj = true, readOnly = false) {
 }
 beforeEach(() => {
   execute.mockReset();
+  vcsFileMode.mockClear();
 });
 afterEach(() => {
   act(() => {
@@ -99,6 +101,7 @@ it("opens jj markers with the original text beside the unsaved editor, rollback,
   expect(within(screen.getByRole("dialog")).queryByText("added buffer")).toBeNull();
   fireEvent.click(screen.getByLabelText("Previous Change"));
   expect(await screen.findByRole("dialog", { name: "Added lines" })).toBeTruthy();
+  expect(vcsFileMode).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("Close"));
   await waitFor(() => expect(screen.queryByRole("toolbar")).toBeNull());
   expect(execute).not.toHaveBeenCalled();
@@ -130,6 +133,7 @@ it.each(["edit", "refresh", "root", "unavailable", "destroy", "close"])(
 it("preserves Git rollback and full diff controls", async () => {
   open(false);
   await screen.findByText("parent");
+  expect(vcsFileMode).toHaveBeenCalledWith("/repo/file", "HEAD");
   expect(screen.getByLabelText("Show Diff")).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Rollback"));
   expect(view.state.doc.toString()).toBe("parent\nkeep\nadded buffer\nkeep\n");

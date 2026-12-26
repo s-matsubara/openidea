@@ -13,10 +13,10 @@ serde.workspace = true
 serde_json.workspace = true
 plist = "1"
 specta.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }

@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -20,7 +21,6 @@ portable-pty.workspace = true
 
 [dev-dependencies]
 sha2 = "0.10"
-tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

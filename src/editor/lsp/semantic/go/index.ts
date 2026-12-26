@@ -1,6 +1,10 @@
 import { registerLanguageSemantics, type LanguageSemantics, type SemanticRange } from "../languages";
 import type { SyntaxNode } from "@lezer/common";
 
+import { goGenerateEntries } from "./generateFromJson";
+import { goTagStyleIntentions } from "./tagStyle";
+import { goStructLayoutIntentions } from "./structLayout";
+
 const localVariableClass = "cm-sem-go-local-variable";
 const packageClass = "cm-sem-go-package";
 const receiverClass = "cm-sem-go-method-receiver";
@@ -116,6 +120,9 @@ const goSemantics: LanguageSemantics = {
   },
   isLocal: ({ type, modifiers, kind }) =>
     (type === "parameter" && kind !== "receiver") || (type === "variable" && !modifiers.includes("readonly")),
+  generate: goGenerateEntries,
+  generateWithServer: true,
+  intentions: (view) => [...goTagStyleIntentions(view), ...goStructLayoutIntentions(view)],
 };
 
 registerLanguageSemantics("go", goSemantics);

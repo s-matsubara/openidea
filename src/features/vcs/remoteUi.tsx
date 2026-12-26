@@ -499,6 +499,8 @@ const PUSH_DIALOG_MIN_WIDTH = 420;
 const PUSH_DIALOG_MIN_HEIGHT = 340;
 const EMPTY_PUSH_COMMITS: Commit[] = [];
 
+const protectedForceTitle = (branch: string) => tx`Force push to protected branch '${branch}' is prohibited`;
+
 const pushDialogSizeKey = (multi: boolean) =>
   multi ? "openidea.vcs.multiPushDialogSize" : "openidea.vcs.pushDialogSize";
 
@@ -750,8 +752,9 @@ function MultiPushDialog({
       ]);
     }
   };
+  const forceable = (r: RepoPush) => !isProtectedBranch(targetNameOf(r)) && !specialTarget(r);
   const optionsOf = (r: RepoPush, tags: PushTags | null) => ({
-    forceWithLease: force && !isProtectedBranch(targetNameOf(r)) && !specialTarget(r),
+    forceWithLease: force && forceable(r),
     setUpstream:
       !!r.branch.head &&
       !specialTarget(r) &&
@@ -832,7 +835,11 @@ function MultiPushDialog({
     (outgoing?.key === outgoingKey ? outgoing.commits[r.root] : undefined) ??
     ((only !== undefined || checked.has(r.root)) && retargetedRepo(r) ? EMPTY_PUSH_COMMITS : r.commits);
   const reviewReady = picked.every((r) => !r.review || hasReviewedRemoteTip(inspection.resultOf(selectionOf(r))));
-  const forceAvailable = canPush && reviewReady && !inspection.missing.length && picked.some((r) => !specialTarget(r));
+  const forceAvailable = canPush && reviewReady && !inspection.missing.length && picked.some(forceable);
+  const protectedRepo =
+    canPush && !picked.some(forceable)
+      ? picked.find((r) => !specialTarget(r) && isProtectedBranch(targetNameOf(r)))
+      : undefined;
   const push = async () => {
     if (!canPush || inspection.fetching || useProject.getState().project !== project) return;
     if (inspection.needsFetch) return inspection.fetch();
@@ -842,8 +849,7 @@ function MultiPushDialog({
     for (const r of force && forceAvailable ? picked : []) {
       const target = targetNameOf(r);
       const remote = shownRemoteOf(r) ?? "";
-      if (!isProtectedBranch(target) && !specialTarget(r))
-        forced.set(JSON.stringify([remote, target]), [remote, target]);
+      if (forceable(r)) forced.set(JSON.stringify([remote, target]), [remote, target]);
     }
     for (const [remote, target] of forced.values())
       // eslint-disable-next-line no-await-in-loop -- Confirmations share one dialog and must stop on decline.
@@ -921,12 +927,17 @@ function MultiPushDialog({
       onResized={(size) => savePushDialogSize(true, size)}
       footerStart={
         <div className={styles.pushOptions}>
-          <Checkbox
-            checked={force && forceAvailable}
-            disabled={!forceAvailable || inspection.fetching}
-            onChange={setForce}
-            label="Force (with lease)"
-          />
+          <span
+            className={styles.pushOptionWrap}
+            title={protectedRepo && protectedForceTitle(targetNameOf(protectedRepo))}
+          >
+            <Checkbox
+              checked={force && forceAvailable}
+              disabled={!forceAvailable || inspection.fetching}
+              onChange={setForce}
+              label="Force (with lease)"
+            />
+          </span>
           {hasHook && <Checkbox checked={runHooks} onChange={setRunHooks} label="Run Git hooks" />}
           <PushTagOptions {...tagOptions} />
         </div>
@@ -1473,10 +1484,7 @@ function PushDialog({
       onResized={(size) => savePushDialogSize(false, size)}
       footerStart={
         <div className={styles.pushOptions}>
-          <span
-            className={styles.pushOptionWrap}
-            title={protectedTarget ? `Force push to protected branch '${target}' is prohibited` : undefined}
-          >
+          <span className={styles.pushOptionWrap} title={protectedTarget ? protectedForceTitle(target) : undefined}>
             <Checkbox
               checked={force && forceAvailable}
               disabled={!forceAvailable || inspection.fetching}

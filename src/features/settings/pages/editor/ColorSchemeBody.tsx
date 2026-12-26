@@ -42,6 +42,7 @@ import {
   SCHEMES,
   listSchemes,
   customSchemes,
+  normalizeJsonColors,
   inheritChain,
   type AttributeDef,
 } from "@/platform/colorScheme";
@@ -752,6 +753,60 @@ const SAMPLES: Record<string, CodeSample> = {
       ],
     ],
   },
+  JSON: {
+    code: [
+      [["{", "jsonBraces"]],
+      [
+        ["  ", "text"],
+        ['"name"', "jsonPropertyKey"],
+        [":", "jsonColon"],
+        [" ", "text"],
+        ['"line one', "jsonString"],
+        ["\\n", "jsonValidEscape"],
+        [" bad ", "jsonString"],
+        ["\\q", "jsonInvalidEscape"],
+        ['"', "jsonString"],
+        [",", "jsonComma"],
+      ],
+      [
+        ["  ", "text"],
+        ['"retries"', "jsonPropertyKey"],
+        [":", "jsonColon"],
+        [" ", "text"],
+        ["3", "jsonNumber"],
+        [",", "jsonComma"],
+      ],
+      [
+        ["  ", "text"],
+        ['"enabled"', "jsonPropertyKey"],
+        [":", "jsonColon"],
+        [" ", "text"],
+        ["true", "jsonKeyword"],
+        [",", "jsonComma"],
+      ],
+      [
+        ["  ", "text"],
+        ['"value"', "jsonPropertyKey"],
+        [":", "jsonColon"],
+        [" ", "text"],
+        ["null", "jsonKeyword"],
+        [",", "jsonComma"],
+      ],
+      [
+        ["  ", "text"],
+        ['"tags"', "jsonPropertyKey"],
+        [":", "jsonColon"],
+        [" ", "text"],
+        ["[", "jsonBrackets"],
+        ['"a"', "jsonString"],
+        [",", "jsonComma"],
+        [" ", "text"],
+        ['"b"', "jsonString"],
+        ["]", "jsonBrackets"],
+      ],
+      [["}", "jsonBraces"]],
+    ],
+  },
   Markdown: {
     code: [
       [["# Heading level one", "mdHeading"]],
@@ -890,8 +945,12 @@ const SAMPLES: Record<string, CodeSample> = {
         ["        ", "text"],
         ["times", "java.reassignedLocal"],
         [" += ", "java.operator"],
+        ["Math", "java.className"],
+        [".", "java.operator"],
+        ["abs", "java.staticMethodCall"],
+        ["(", "java.operator"],
         ["count", "java.staticField"],
-        [";", "java.operator"],
+        [");", "java.operator"],
       ],
       [
         ["        ", "text"],
@@ -1023,23 +1082,6 @@ const SAMPLES: Record<string, CodeSample> = {
       [
         ["    return ", "go.keyword"],
         ["message", "go.localVariable"],
-      ],
-      [["}", "text"]],
-    ],
-  },
-  JSON: {
-    code: [
-      [["{", "text"]],
-      [
-        ['    "enabled"', "json.propertyKey"],
-        [": ", "text"],
-        ["true", "json.keyword"],
-        [",", "text"],
-      ],
-      [
-        ['    "value"', "json.propertyKey"],
-        [": ", "text"],
-        ["null", "json.keyword"],
       ],
       [["}", "text"]],
     ],
@@ -2181,7 +2223,8 @@ export function ColorSchemePage({
   const pluginTheme = usePlugins((s) => s.activeTheme);
   const followed = pluginTheme && id !== scheme ? pluginTheme.theme : undefined;
   const themeTokens = followed?.tokens;
-  const mine = overrides?.[id];
+  const saved = overrides?.[id];
+  const mine = useMemo(() => saved && normalizeJsonColors(saved), [saved]);
   /** Keys of every group containing an overridden attribute, so the blue marks the path to the root. */
   const modifiedKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -2228,7 +2271,7 @@ export function ColorSchemePage({
   );
   const update = (attrId: string, v: TextAttributesOverride | undefined) => {
     const next: Overrides = { ...(overrides ?? {}) };
-    const forScheme = { ...(next[id] ?? {}) };
+    const forScheme = { ...mine };
     if (v) forScheme[attrId] = v;
     else delete forScheme[attrId];
     if (Object.keys(forScheme).length) next[id] = forScheme;

@@ -1,7 +1,7 @@
 /**
  * Commit checks (Settings › Version Control › Commit / Git): before-commit
- * modifications (Reformat code, Optimize imports, Cleanup, Ruff safe fixes)
- * applied through the language servers or Ruff, then the checks registered through
+ * modifications (Reformat code, Optimize imports, Cleanup, Ruff safe fixes,
+ * go fix) applied through the language servers, Ruff or Go, then the checks registered through
  * `commitCheckRegistry` (Analyze code, Check TODO) and the Git warnings
  * (detached HEAD / rebase, file names, large files, CRLF line separators).
  */
@@ -18,7 +18,7 @@ import type {
 } from "@/bindings";
 import { offsetsToRange, textEditsToChanges } from "@/editor/api";
 import { formatExcluded, formatGuardOptions, guardTextEdits } from "@/platform/formatGuard";
-import { call, commands, isTauri, nextRequestId } from "@/platform/ipc";
+import { call, commands, isErrorKind, isTauri, nextRequestId } from "@/platform/ipc";
 import { openExternalUrl } from "@/platform/openUrl";
 import { useProject } from "@/platform/project";
 import { workflowSettings } from "@/platform/workflowSettings";
@@ -65,12 +65,23 @@ interface Modifications {
   optimizeImports: boolean;
   cleanup: boolean;
   ruffFix: boolean;
+  goFix: boolean;
 }
 
 const SOURCE_MODIFICATIONS = [
   { setting: "optimizeImports", title: "Optimize imports", kind: "source.organizeImports" },
   { setting: "cleanup", title: "Cleanup", kind: "source.fixAll" },
 ] as const;
+
+/** The `go fix` edits. After a timeout the other files of the commit go without: each would wait as long. */
+async function goFixEdits(path: string, text: string, mods: Modifications): Promise<TextEdit[]> {
+  try {
+    return await call(commands.goFixText(path, text, nextRequestId()));
+  } catch (error) {
+    if (isErrorKind(error, "timedOut")) mods.goFix = false;
+    throw error;
+  }
+}
 
 function sameHunk(a: HunkRange, b: HunkRange): boolean {
   return a.start === b.start && a.lines === b.lines && a.oldStart === b.oldStart && a.oldLines === b.oldLines;
@@ -211,6 +222,15 @@ export async function prepareSnapshotModifications(
     }
   }
   if (!isCurrent()) return;
+  if (mods.goFix) {
+    try {
+      // A fix can span the code and the imports, so it is never narrowed to the changed lines.
+      await apply(await goFixEdits(path, doc.toString(), mods));
+    } catch (error) {
+      logConsole("info", `go fix skipped for ${baseName(path)}: ${failureText(error)}`);
+    }
+  }
+  if (!isCurrent()) return;
   if (mods.reformat) {
     try {
       const result = await previewStagedFormatting(file, doc.toString(), { ...mods, ruffFix: false });
@@ -291,7 +311,7 @@ async function modifyFile(
   index: boolean,
 ) {
   const path = stripSlash(file.path);
-  if (index && (mods.optimizeImports || mods.cleanup || mods.ruffFix)) {
+  if (index && (mods.optimizeImports || mods.cleanup || mods.ruffFix || mods.goFix)) {
     const project = useProject.getState().project;
     const isCurrent = () => useProject.getState().project === project;
     const staged = await call(commands.vcsStagedText(path));
@@ -376,6 +396,8 @@ async function modifyFile(
       await step("Ruff safe fixes", () =>
         applyChangedText((text) => call(commands.ruffFixText(path, text)), false, true),
       );
+    if (mods.goFix && !index)
+      await step("go fix", () => applyChangedText((text) => goFixEdits(path, text, mods), false, true));
     if (mods.reformat)
       await step("Reformat code", async () => {
         const editor = useProject.getState().settings?.editor;
@@ -407,8 +429,9 @@ export async function runCommitModifications(
     optimizeImports: commit.optimizeImports,
     cleanup: commit.cleanup,
     ruffFix: commit.fixOnCommit,
+    goFix: commit.goFix,
   };
-  if (!mods.reformat && !mods.optimizeImports && !mods.cleanup && !mods.ruffFix) return [];
+  if (!mods.reformat && !mods.optimizeImports && !mods.cleanup && !mods.ruffFix && !mods.goFix) return [];
   if (!isTauri() || !included.length) return [];
   const { repositories } = await selection();
   const working = new Set(repositories.flatMap(({ options }) => options.stage ?? []));
@@ -422,6 +445,7 @@ export async function runCommitModifications(
       mods.optimizeImports && "optimize imports",
       mods.cleanup && "cleanup",
       mods.ruffFix && "Ruff safe fixes",
+      mods.goFix && "go fix",
       mods.reformat && "reformat code",
     ]
       .filter(Boolean)
@@ -433,7 +457,7 @@ export async function runCommitModifications(
     const index = !working.has(path) && !blocks;
     if (index ? file.staged === "deleted" : file.unstaged === "deleted") continue;
     try {
-      if (blocks && (mods.optimizeImports || mods.cleanup || mods.ruffFix || blocks.lineHunks?.length)) {
+      if (blocks && (mods.optimizeImports || mods.cleanup || mods.ruffFix || mods.goFix || blocks.lineHunks?.length)) {
         // oxlint-disable-next-line no-await-in-loop -- partial modifications are prepared in order and pushed to the shared result list
         const modification = await preparePartialModifications(file, blocks, mods);
         if (modification) prepared.push(modification);
@@ -475,8 +499,8 @@ export function CommitCheckProblems({ problems }: { problems: readonly CommitPro
     <div className={commitStyles.checkProblems} role="alert">
       <Icon name="warning" size={14} className={commitStyles.checkProblemsIcon} />
       <div className={commitStyles.checkProblemsList}>
-        {problems.map((problem, i) => (
-          <div key={i}>
+        {problems.map((problem) => (
+          <div key={problem.title}>
             <span className={commitStyles.checkProblemTitle}>{tx(problem.title)}</span>
             {typeof problem.text === "string" ? `: ${tx(problem.text)}` : problem.text}
             {problem.details && (
@@ -644,16 +668,10 @@ const builtinChecks: readonly CommitCheck[] = [
         const hits: TodoHit[] = [];
         for (const p of ctx.existing) {
           try {
-            if (ctx.todoDiff) {
-              const { before, after } = await ctx.todoDiff(p);
-              hits.push(...(await todosInChanges(p, before, after)));
-            } else {
-              const [oldText, newText] = await Promise.all([
-                call(commands.vcsFileAt(p, ctx.amend ? "HEAD~1" : "HEAD")).catch(() => null),
-                call(commands.fsReadText(p)),
-              ]);
-              hits.push(...(await todosInChanges(p, oldText ?? "", newText)));
-            }
+            // oxlint-disable-next-line no-await-in-loop -- read one jj file at a time to bound subprocesses and memory
+            const { before, after } = await ctx.todoDiff(p);
+            // oxlint-disable-next-line no-await-in-loop -- finish with this file before loading the next revision pair
+            hits.push(...(await todosInChanges(p, before, after)));
           } catch {
             // unreadable / binary
           }
@@ -669,8 +687,8 @@ const builtinChecks: readonly CommitCheck[] = [
                   : tx`${hits.length} TODO items found in the changed lines:`}
               </div>
               <ul className={styles.todoList}>
-                {hits.slice(0, 20).map((h, i) => (
-                  <li key={i}>
+                {hits.slice(0, 20).map((h) => (
+                  <li key={JSON.stringify([h.path, h.line])}>
                     <button
                       type="button"
                       className={styles.linkButton}

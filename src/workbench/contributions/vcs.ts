@@ -1,10 +1,7 @@
 import type { ComponentType } from "react";
 import type { CommitSelection } from "@/bindings";
 import { create } from "zustand";
-import type { CommitService } from "./shellServices";
-
-/** The shared description-editing capabilities of Git and jj commit views. */
-export type CommitMessageTarget = Pick<CommitService, "changes" | "revision" | "setMessage">;
+import type { CommitMessageTarget } from "./shellServices";
 
 type GitLogChecksCell = ComponentType<{ root: string; revision: string }>;
 export const useGitLogChecks = create<{ cell: GitLogChecksCell | null }>(() => ({ cell: null }));
@@ -164,3 +161,46 @@ export function provideJjCommitMessageTarget(target: CommitMessageTarget): () =>
   };
 }
 export const maybeJjCommitMessageTarget = (): CommitMessageTarget | undefined => jjCommitMessageTarget;
+// ---------------------------------------------------------------------------
+// Merge editors besides the built-in one (a plugin's `mergeEditor`), offered in
+// Settings › Version Control › Confirmation (`vcs.mergeEditor`).
+
+export interface MergeEditorContribution {
+  /** Stable id stored in `vcs.mergeEditor` (the plugin id). */
+  id: string;
+  label: string;
+  /** Whether it handles the conflicted file at `path`; when not, the built-in editor opens it. */
+  accepts(path: string): boolean;
+  /** Opens the conflicted file at absolute `path`. */
+  open(path: string): void | Promise<void>;
+}
+
+export const useMergeEditors = create<{ editors: ReadonlyMap<string, MergeEditorContribution> }>(() => ({
+  editors: new Map(),
+}));
+
+export function registerMergeEditor(editor: MergeEditorContribution): () => void {
+  useMergeEditors.setState((s) => ({ editors: new Map(s.editors).set(editor.id, editor) }));
+  return () =>
+    useMergeEditors.setState((s) => {
+      if (s.editors.get(editor.id) !== editor) return s;
+      const editors = new Map(s.editors);
+      editors.delete(editor.id);
+      return { editors };
+    });
+}
+
+const mergeResolvedListeners = new Set<(path: string) => void>();
+
+/** Runs `listener` when a contributed merge editor marked a conflicted file resolved. */
+export function onMergeResolved(listener: (path: string) => void): () => void {
+  mergeResolvedListeners.add(listener);
+  return () => {
+    mergeResolvedListeners.delete(listener);
+  };
+}
+
+/** A contributed merge editor marked the conflicted file at `path` resolved. */
+export function notifyMergeResolved(path: string): void {
+  for (const listener of [...mergeResolvedListeners]) listener(path);
+}

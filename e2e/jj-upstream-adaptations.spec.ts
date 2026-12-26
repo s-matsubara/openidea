@@ -94,7 +94,7 @@ test("opens modified and deleted jj files in the same diff", async ({ workbench:
   const singleDiff = page.getByRole("toolbar", { name: "Diff", exact: true });
   await expect(singleDiff).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("jj-before-combined-diff.png"), animations: "disabled" });
-  await singleDiff.getByRole("button", { name: "Settings", exact: true }).click();
+  await singleDiff.getByRole("button", { name: "Diff Options", exact: true }).click();
   await page.getByText("Show All Files in One Diff View", { exact: true }).click();
 
   await expect(page.getByRole("toolbar", { name: "Combined Changes Diff" })).toContainText("2 files");
