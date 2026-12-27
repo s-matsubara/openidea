@@ -6,59 +6,48 @@
 </p>
 
 <p align="center">
-  使い慣れた IDE を、Rust で再構築。
+  Jujutsu（jj）に対応した OpenIDEA のフォークです。
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.az.md">Azərbaycanca</a> · <a href="README.ru.md">Русский</a> · 日本語 · <a href="README.ar.md">العربية</a>
+  <a href="README.md">English</a> · 日本語
 </p>
 
 <p align="center">
-  <a href="https://github.com/l0ng-ai/openidea/releases/latest"><b>ダウンロード</b></a>
+  <a href="https://github.com/s-matsubara/openidea/releases"><b>ダウンロード</b></a>
   &nbsp;·&nbsp;
   <a href="https://openidea.sh">公式サイト</a>
   &nbsp;·&nbsp;
   <a href="https://openidea.sh/en/introduction">ドキュメント</a>
-  &nbsp;·&nbsp;
-  <a href="#ベンチマーク">ベンチマーク</a>
-  &nbsp;·&nbsp;
-  <a href="#プラグイン">プラグイン</a>
-  &nbsp;·&nbsp;
-  <a href="#コミュニティ">コミュニティ</a>
 </p>
+
+本家 OpenIDEA のデモ動画
 
 https://github.com/user-attachments/assets/234dd54c-1255-4b3a-b35c-533d78d737c0
 
-OpenIDEA は、キーマップ、ツールウィンドウ、すべてを検索する操作感など、IntelliJ IDEA
-のワークフローを Rust コアのネイティブアプリとして実現します。
+## このフォークについて
 
-エディター、コードインサイト、デバッガー、Git、ターミナル、データベースおよび HTTP クライアントを備え、
-60 以上の言語に対応。macOS、Windows、Linux 向けビルドを提供しています。
+このフォークは、OpenIDEA を個人の開発環境に合わせてカスタマイズすることを目的としています。
 
-macOS では Homebrew を使ってインストールすることもできます：
+主に Jujutsu（jj）への対応を進めていますが、その他にも自分の使いやすさを優先した機能の追加や変更を行います。
 
-```bash
-brew install --cask l0ng-ai/tap/openidea
-```
+## 本家との違い
 
-## ベンチマーク
+### Jujutsu 対応
 
-キャッシュが温まった状態で [freqtrade](https://github.com/freqtrade/freqtrade)（Python、約 770 ファイル）を
-開いた際の 5 回計測の中央値：
+- Jujutsu ツールウィンドウの「Log」で変更履歴とローカル・リモートのブックマークを確認できます。
+- 「Workspaces」で同じリポジトリのワークスペースを一覧できます。
+- IDE から Jujutsu のブックマークやタグをプッシュできます。
 
-|                                | OpenIDEA             | IntelliJ IDEA 2026.2.3 |
-| ------------------------------ | -------------------- | ---------------------- |
-| プロジェクトのウィンドウ表示   | **0.9 s**            | 3.1 s                  |
-| 準備完了（CPU が安定した状態） | **1.1 s**            | 13.2 s                 |
-| メモリ（USS、全プロセス）      | **169 MB**           | 2011 MB                |
-| 準備完了までの CPU 時間        | **2.4 s**            | 47.9 s                 |
-| アイドル時 CPU                 | 1 コアあたり **4 %** | 1 コアあたり 7 %       |
-| 終了                           | **0.3 s**            | 5.9 s                  |
+### セキュリティアップデート
 
-`main` ブランチの OpenIDEA リリースビルドと、デフォルト設定およびプラグインの IDEA を使用し、
-Windows 11、32 コア AMD、62 GB RAM 環境で計測しました。
-IDEA は Python をより深く解析するため、双方の「準備完了」は同じ作業量を意味するものではありません。
-どちらも外部から同じ方法で計測しています。ご自身のマシンやプロジェクトで実行するには [`perf/compare`](perf/compare) を参照してください。
+個人利用を前提としているため、互換性や既存機能への影響よりも、セキュリティ上のリスクの解消を優先する場合があります。
+
+緊急度の高い脆弱性については、本家の対応を待たずに修正版をリリースすることがあります。
+
+## ダウンロード
+
+[フォーク版の GitHub Releases](https://github.com/s-matsubara/openidea/releases)
 
 ## プラグイン
 
@@ -70,18 +59,9 @@ IDEA は Python をより深く解析するため、双方の「準備完了」�
 詳細は [Writing OpenIDEA plugins](https://openidea.sh/en/plugins/overview) を参照してください。
 プラグイン API は現在プレビュー版です。
 
-## コミュニティ
+## 本家について
 
-- [Discord](https://discord.gg/AsZqMgxZm) — 質問、フィードバック、リリース情報。
-- QQ グループ（ID `959996167`）— スキャンして参加：
-
-  <img src=".github/assets/qq-group-qr.png" alt="OpenIDEA QQ グループ QR コード" width="200">
-
-- WeChat グループ — スキャンして参加：
-
-  <img src=".github/assets/wechat-group-9.png" alt="WeChat グループ QR コード" width="200">
-
-- コントリビュート：[CONTRIBUTING.md](CONTRIBUTING.md) と[コントリビューター向けドキュメント](https://openidea.sh/en/contribute/setup)を参照してください。
+[l0ng-ai/openidea](https://github.com/l0ng-ai/openidea)
 
 ## ライセンス
 

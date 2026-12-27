@@ -31,9 +31,25 @@ The former openidea-upstream-rebase procedure is superseded.
 ## Merge without rewriting history
 
 - Create a task branch/worktree from the confirmed fork tip.
+- Record the full pre-merge fork commit ID as `FORK_TIP`. In the clean task
+  worktree run `python3 scripts/verify-fork-readme.py "$FORK_TIP"` from the root
+  before merging. Stop if the baseline is already invalid.
 - Merge the upstream release using `git merge --no-ff --no-commit <upstream-tag>`.
   A jj equivalent must create a new revision with both original commits as parents;
   it must not rebase or rewrite either parent.
+- Exclude root `README.md` and `README.*.md` from every import, including clean
+  merges. Keep exactly the fork's English and Japanese files. Discard upstream
+  edits, deletions and new translations in the merge result. In a Git task
+  worktree restore only those tracked paths in both the index and worktree:
+
+  ```sh
+  git restore --source="$FORK_TIP" --staged --worktree -- ':(top,literal)README.md' ':(top,glob)README.*.md'
+  ```
+
+  For a jj merge in the repository root use
+  `jj restore --from "$FORK_TIP" README.md 'glob:README.*.md'`.
+  Keep nested documentation eligible for upstream updates. Make any intentional
+  changes to the fork's README files separately, keeping both languages in sync.
 - Keep the fork's removed workflows absent: Language smoke, Plugin index, and
   CNB mirror. Do not restore their workflow files or the Release CNB mirror call
   when importing upstream changes. Local smoke commands remain available.
@@ -43,6 +59,11 @@ The former openidea-upstream-rebase procedure is superseded.
   changes alongside upstream behavior. Review auto-merged shared code as well.
 - Regenerate lockfiles and IPC bindings with normal repository commands after
   resolving their source manifests/types; never hand-edit generated bindings.
+- After all resolutions, run `python3 scripts/verify-fork-readme.py "$FORK_TIP"`
+  again from the root. In Git also run
+  `git diff --cached --exit-code "$FORK_TIP" -- ':(top,literal)README.md' ':(top,glob)README.*.md'`
+  to check the staged merge. Stop on any failure, even for a conflict-free
+  import. Fix the merge result and rerun before completing the import.
 - Make a merge commit whose parents are the original fork tip and upstream tag.
   Verify both are ancestors and existing tags are unchanged.
 
