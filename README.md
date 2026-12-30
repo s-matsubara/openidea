@@ -39,6 +39,12 @@ My main focus is Jujutsu (jj) support. I also add or change features to make Ope
 - See the workspaces for your repository in the Workspaces tab.
 - Push Jujutsu bookmarks and tags directly from the IDE.
 
+### Language-specific colors
+
+I’m expanding support for language-specific colors in OpenIDEA so I can keep using the color schemes I used in IntelliJ IDEA.
+
+To apply the colors defined in a color scheme file (`.icls`), OpenIDEA needs built-in support for each language’s color attributes. I’m focusing on the languages I use most often.
+
 ### Security updates
 
 Since I maintain this fork for personal use, I may prioritize addressing security risks over preserving compatibility or existing functionality.
