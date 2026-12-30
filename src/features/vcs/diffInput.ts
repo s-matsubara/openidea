@@ -1,6 +1,5 @@
 /** Diff editor inputs and helpers to open them. */
-import type { ChangedFile, FileStatus, JjBlameTarget, RevisionChange } from "@/bindings";
-
+import type { AgentChangesView, JjBlameTarget, ChangedFile, FileStatus, RevisionChange } from "@/bindings";
 import { COMBINED_DIFF_KIND, combinedOf, type CombinedDiffData } from "./allInOneDiff";
 import { auxiliaryWindow } from "@/platform/auxWindow";
 import { call, commands, isTauri, type LineEnding } from "@/platform/ipc";
@@ -9,9 +8,10 @@ import { DIFF_REVIEW_KIND } from "@/workbench/review/diffSession";
 import { workflowSettings } from "@/platform/workflowSettings";
 import { editorService, type EditorInput } from "@/workbench/contributions";
 import { baseName, effectiveKind } from "./model";
-import { readWorkingText } from "./ops";
+import { errorMessage, readWorkingText } from "./ops";
 import {
   changeFileNodes,
+  changeGroupPaths,
   groupFileNodes,
   renamedFromPath,
   stagingSide,
@@ -39,6 +39,7 @@ export type DiffSide =
   /**
    * `absent`: the file doesn't exist on this side (added / deleted), as IDEA's EmptyContent.
    * `editable`: a scratch text the user edits in the diff (Open Blank Diff Window).
+   * `error`: why the text of an agent snapshot couldn't be read, shown in place of the diff.
    */
   | {
       type: "text";
@@ -49,10 +50,11 @@ export type DiffSide =
       editable?: boolean;
       jjBlame?: JjBlameTarget | null;
       jjImage?: string;
+      error?: string;
       gitlinkSource?: GitDiffSide;
     }
-  /** The file at the start of an agent task, read when this diff is displayed. */
-  | { type: "agentBase"; task: string; label: string; beforeTask?: boolean }
+  /** The file at the start of an agent task, or as `view` compares it, read when this diff is displayed. */
+  | { type: "agentBase"; task: string; label: string; beforeTask?: boolean; view?: AgentChangesView }
   /** A Local History revision. */
   | { type: "history"; id: string; label: string };
 
@@ -134,7 +136,7 @@ export function sideKey(s: DiffSide): string {
     case "text":
       return `text:${s.label}:${textHash(s.text)}`;
     case "agentBase":
-      return s.beforeTask ? `agentBefore:${s.task}` : `agentBase:${s.task}`;
+      return s.beforeTask ? `agentBefore:${s.task}` : `agentBase:${s.task}${s.view ? `:${s.view}` : ""}`;
     case "history":
       return `hist:${s.id}`;
   }
@@ -376,6 +378,29 @@ export function changeNodeDiffData(roots: readonly ChangeNode[], node: ChangeNod
   );
 }
 
+/** A changed file's working diff, with the other files of its group (in tree order) as the F7 chain. */
+export function groupDiffData(tree: readonly ChangeNode[], path: string): DiffData {
+  const siblings = changeGroupPaths(tree, path);
+  return withChain(
+    siblings.map((p) => workingDiffData(p)),
+    Math.max(0, siblings.indexOf(path)),
+  );
+}
+
+/**
+ * One diff of Show Diff's `targets`: several as one chain; one with the other files of its
+ * group (IntelliJ's chain of the change's changelist), as the diff window shows them.
+ */
+export function targetsDiffData(tree: readonly ChangeNode[], targets: readonly (ChangeNode | string)[]): DiffData {
+  const [first] = targets;
+  if (targets.length > 1)
+    return withChain(
+      targets.map((t) => (typeof t === "string" ? workingDiffData(t) : taggedDiff(tree, t))),
+      0,
+    );
+  return typeof first === "string" ? groupDiffData(tree, first) : changeNodeDiffData(tree, first!);
+}
+
 /**
  * The Commit window's diff of a file: every file of the tree (in tree order) as the F7 chain,
  * so past the last change it goes on into the unversioned files, as IDEA's Commit diff
@@ -483,6 +508,8 @@ export function revisionChangeDiffData(change: RevisionChange, root = currentRep
 // immutable snapshot only for the lifetime of this side of the diff.
 const agentBases = new WeakMap<DiffSide, { path: string; text: Promise<string | null> }>();
 
+const startUnavailable = (message: string) => new Error(tx`Cannot show how this file was at the start: ${message}`);
+
 export async function readDiffSide(path: string, side: DiffSide): Promise<string | null> {
   switch (side.type) {
     case "rev":
@@ -500,6 +527,7 @@ export async function readDiffSide(path: string, side: DiffSide): Promise<string
     case "file":
       return readWorkingText(side.path);
     case "text":
+      if (side.error) throw startUnavailable(side.error);
       return side.absent ? null : side.text;
     case "agentBase": {
       const cached = agentBases.get(side);
@@ -508,10 +536,12 @@ export async function readDiffSide(path: string, side: DiffSide): Promise<string
         ? typeof commands.agentBeforeText === "function"
           ? call(commands.agentBeforeText(side.task, path))
           : Promise.resolve(null)
-        : call(commands.agentBaseText(side.task, path, null));
-      const text = req.catch(() => {
+        : call(commands.agentBaseText(side.task, path, side.view ?? null));
+      const text = req.catch((error) => {
         agentBases.delete(side);
-        return null;
+        // Recorded edits say with `hasBefore` whether there is an older version.
+        if (side.beforeTask) return null;
+        throw startUnavailable(errorMessage(error));
       });
       agentBases.set(side, { path, text });
       return text;

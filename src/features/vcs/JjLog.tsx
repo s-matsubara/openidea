@@ -1,5 +1,5 @@
 /** Jujutsu history and its selected change details. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { FileLineStats, FileStatus, JjHistoryCommit, JjHistoryPage } from "@/bindings";
 import { editorService, useGitLogChecks } from "@/workbench/contributions";
 import { executeAction, registerActions } from "@/platform/actions";
@@ -28,7 +28,8 @@ import { refreshNow, useVcs } from "./store";
 import styles from "./GitLog.module.css";
 import jjStyles from "./JjLog.module.css";
 import { buildFileTree, copiedRows, dirKeys, type FileTreeNode } from "./fileTree";
-import { openDiff } from "./diffInput";
+import { diffInput } from "./diffInput";
+import { useToolWindowLayout } from "@/workbench/toolwindows/store";
 import { jjFileDiffData, openJjChangeDiff } from "./jjDiffInput";
 import { setLogOptions, useLogOptions } from "./logOptions";
 import { LineStats } from "./LogLineStats";
@@ -77,6 +78,7 @@ function History({
 }) {
   const ChecksCell = useGitLogChecks((s) => s.cell);
   const showChecks = useLogOptions((s) => s.showGitHubChecks);
+  const ownedPreview = useRef<ReturnType<typeof diffInput> | null>(null);
   const [page, setPage] = useState<JjHistoryPage>({ commits: [], next: null });
   const [selected, select] = useState<string | null>(null);
   const [loading, setLoading] = useState(!unavailable);
@@ -358,7 +360,7 @@ function History({
           {commit ? (
             <SplitGroup orientation="vertical" id="jj-log-details">
               <SplitPanel id="files" defaultSize="60%" minSize="60px">
-                <HistoryFiles key={commit.id} root={root} commit={commit.id} />
+                <HistoryFiles ownedPreview={ownedPreview} key={commit.id} root={root} commit={commit.id} />
               </SplitPanel>
               <SplitHandle />
               <SplitPanel id="message" minSize="60px">
@@ -380,8 +382,18 @@ function History({
   );
 }
 
+const currentPreview = () => editorService().activeInput?.({ previewOnly: true });
+
 /** Scoped to one immutable commit: unmount invalidates lists, previews and in-flight opens. */
-function HistoryFiles({ root, commit }: { root: string; commit: string }) {
+function HistoryFiles({
+  root,
+  commit,
+  ownedPreview,
+}: {
+  root: string;
+  commit: string;
+  ownedPreview: React.RefObject<ReturnType<typeof diffInput> | null>;
+}) {
   const [files, setFiles] = useState<FileStatus[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -439,23 +451,46 @@ function HistoryFiles({ root, commit }: { root: string; commit: string }) {
   );
   const tree = useMemo(() => buildFileTree(files ?? [], (f) => f.relPath), [files]);
   const dirs = useMemo(() => dirKeys(tree), [tree]);
-  const open = (file: FileStatus, isPreview = false) => {
+  const open = (file: FileStatus, isPreview = false, stillShown = () => true) => {
     clearTimeout(timer.current);
     const request = ++opening.current;
     const project = useVcs.getState().root;
-    const current = () => alive.current && request === opening.current && useVcs.getState().root === project;
+    const current = () =>
+      alive.current && request === opening.current && useVcs.getState().root === project && stillShown();
     setError(null);
     void call(commands.vcsJjHistoryFileDiff(root, file.path, commit))
       .then(async (pair) => {
         if (!current()) return;
         const data = jjFileDiffData(file.path, pair);
-        if (isPreview) return openDiff(data, { preview: true, focus: false });
+        if (isPreview) {
+          const input = diffInput(data);
+          await editorService().openInput(input, { preview: true, focus: false });
+          if (currentPreview() === input && alive.current) ownedPreview.current = input;
+          return;
+        }
+        ownedPreview.current = null;
         const change =
           files && files.length > 1 ? { kind: "history" as const, root, commit, project, files } : undefined;
         await openJjChangeDiff(change ? { ...data, jjChange: change } : data, { current });
       })
       .catch((e) => current() && setError(`${file.relPath}: ${String(e)}`));
   };
+  // Only follow a preview opened by this history, even when another tab has the same key.
+  const followCommit = useEffectEvent(() => {
+    if (!files || !preview) return;
+    const shown = ownedPreview.current;
+    if (!shown || currentPreview() !== shown) return;
+    const stillShown = () => currentPreview() === shown && !useToolWindowLayout.getState().maximized;
+    timer.current = setTimeout(() => {
+      if (!stillShown()) return;
+      if (files[0]) open(files[0], true, stillShown);
+      else {
+        ownedPreview.current = null;
+        void editorService().closeInput?.(shown.key);
+      }
+    }, 120);
+  });
+  useEffect(() => followCommit(), [files]);
   const select = (keys: ReadonlySet<string>) => {
     setSelected(keys);
     clearTimeout(timer.current);

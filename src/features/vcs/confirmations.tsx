@@ -7,12 +7,13 @@ import { onFileOperation, type FileOperation } from "@/platform/fileOps";
 import { tx } from "@/platform/i18n";
 import { call, commands, isTauri } from "@/platform/ipc";
 import { ipcPath, isSameOrInside } from "@/platform/paths";
-import { loadSettings } from "@/platform/project";
+import { loadSettings, useProject } from "@/platform/project";
 import { workflowSettings } from "@/platform/workflowSettings";
 import { ask } from "@/workbench/messages";
+import { createExternalAdditions } from "./externalAdditions";
 import { addFilesTitle, effectiveKind, relTo, rootOf, stripSlash, vcsNameOf } from "./model";
-import { runOp } from "./ops";
-import { refreshNow, useVcs } from "./store";
+import { runOp, stageInOrder } from "./ops";
+import { isJjPath, refreshNow, useVcs } from "./store";
 import { createUnityMetadataStaging } from "./unityMetadata";
 
 /** Status paths affected by `paths` (a deleted folder covers its content). */
@@ -93,6 +94,7 @@ async function handle(op: FileOperation, metadata: ReturnType<typeof createUnity
   if (mode === "never") return;
   const paths = op.paths
     .map((p) => stripSlash(ipcPath(p)))
+    .filter((p) => !isJjPath(p))
     .filter((p) => rootOf(p, vcs.roots) || isSameOrInside(p, vcs.root!));
   if (!paths.length) return;
   const addition = metadata.begin(op.kind === "created" ? paths : []);
@@ -113,7 +115,7 @@ async function handle(op: FileOperation, metadata: ReturnType<typeof createUnity
     if (!ok) return;
   }
   const stageFiles = await addition.beforeStage(files);
-  if (!addition.current() || !stageFiles.length) return;
+  if (!addition.current() || !stageFiles.length || stageFiles.some(isJjPath)) return;
   const n = stageFiles.length;
   const ok = await runOp(
     op.kind === "created"
@@ -126,7 +128,7 @@ async function handle(op: FileOperation, metadata: ReturnType<typeof createUnity
           ? tx`Remove 1 file from ${system}`
           : tx`Remove ${n} files from ${system}`,
     async () => {
-      await call(commands.vcsStage(stageFiles));
+      await stageInOrder(() => call(commands.vcsStage(stageFiles)));
       return true;
     },
   );
@@ -135,9 +137,25 @@ async function handle(op: FileOperation, metadata: ReturnType<typeof createUnity
 
 export function installFileConfirmations(): () => void {
   const metadata = createUnityMetadataStaging();
-  const stopFiles = onFileOperation((op) => void handle(op, metadata));
+  const external = createExternalAdditions();
+  const stopFiles = onFileOperation((op) => {
+    if (op.kind === "created") {
+      const project = useProject.getState().project;
+      const assets = project?.unity ? `${ipcPath(project.root).replace(/\/+$/, "")}/Assets` : null;
+      external.ignore(
+        op.paths.flatMap((path) => {
+          const key = stripSlash(ipcPath(path));
+          return assets && key !== assets && isSameOrInside(key, assets) && !key.toLowerCase().endsWith(".meta")
+            ? [path, `${key}.meta`]
+            : [path];
+        }),
+      );
+    }
+    void handle(op, metadata);
+  });
   return () => {
     stopFiles();
+    external.dispose();
     metadata.dispose();
   };
 }

@@ -76,8 +76,22 @@ async function loadBrowserIcon(id: string, load: number): Promise<void> {
   useBrowsers.setState({ icons });
 }
 
-export async function loadBrowsers(): Promise<void> {
-  if (!isTauri() || hasMachineRoute()) return;
+let discovery: Promise<void> | undefined;
+
+// Menus and editors share discovery. Explicit refreshes after registration or window focus
+// must replace the cached list, including custom app icons.
+export function ensureBrowsers(): Promise<void> {
+  return discovery ?? loadBrowsers();
+}
+
+export function loadBrowsers(): Promise<void> {
+  if (!isTauri() || hasMachineRoute()) return Promise.resolve();
+  const pending = discoverBrowsers();
+  discovery = pending;
+  return pending;
+}
+
+async function discoverBrowsers(): Promise<void> {
   const load = ++browserLoad;
   try {
     const list = await call(commands.webBrowsers());
@@ -95,8 +109,15 @@ export async function loadBrowsers(): Promise<void> {
       if (id.startsWith("custom:")) void loadBrowserIcon(id, load);
     }
   } catch (e) {
+    if (load === browserLoad) discovery = undefined;
     console.warn("web browsers", e);
   }
+}
+
+export function _resetBrowsersForTests(): void {
+  discovery = undefined;
+  publishedBrowserLoad = ++browserLoad;
+  useBrowsers.setState({ list: [], icons: new Map() });
 }
 
 export const browserIcon = (id: string) => (hasIcon(`browser-${id}`) ? `browser-${id}` : "web");

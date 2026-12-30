@@ -39,6 +39,7 @@ pub(super) fn grouped(state: &JjState) -> IdeResult<AgentChanges> {
                 .map(|file| {
                     let stat = stats.iter().find(|s| s.path == file.rel_path);
                     AgentChange {
+                        read_only: true,
                         path: file.path,
                         rel_path: file.rel_path,
                         kind: file.unstaged.or(file.staged).unwrap_or(ChangeKind::Modified),
@@ -60,7 +61,9 @@ pub(super) fn grouped(state: &JjState) -> IdeResult<AgentChanges> {
             });
         }
     }
-    Ok(AgentChanges { uncommitted, commits })
+    // jj restores the recorded workspace snapshot, never Git HEAD.
+    let from_start = uncommitted.iter().map(|file| file.rel_path.clone()).collect();
+    Ok(AgentChanges { uncommitted, commits, from_start, drops_earlier_edits: Vec::new() })
 }
 
 fn open(root: &Path) -> IdeResult<Repo> {
@@ -179,6 +182,7 @@ pub(super) fn changes(s: &JjState, turn: bool) -> IdeResult<Vec<AgentChange>> {
             };
             let (added, removed) = worktree::line_stats(old.as_deref().map(str::as_bytes), new.as_deref());
             Ok(AgentChange {
+                read_only: false,
                 path: IpcPath(path),
                 rel_path: rel.into(),
                 kind,

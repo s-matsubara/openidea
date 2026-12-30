@@ -6,7 +6,10 @@ export const PROJECT = "acme-api";
 /** Give cold Vite startup its own budget, separate from the test's interaction timeout. */
 const bootWorkbench = async ({ page }: { page: Page }, provide: (page: Page) => Promise<void>) => {
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
+  page.on("pageerror", (e) => {
+    // Not an error: the observer reports the rest in the next frame (platform/boot.ts skips it too).
+    if (!e.message.startsWith("ResizeObserver loop")) errors.push(e.stack || e.message);
+  });
   await page.goto("/");
   // The workbench loads dynamically after window.load. Both success and boot.js's
   // 60-second failure screen remove the splash, which otherwise intercepts clicks.
@@ -196,6 +199,10 @@ export async function stubDesktop(page: Page) {
           // `lsp_hover` gets that hover with no source, as from a backend without plugins.
           if (!handler && cmd === "lsp_mouse_hover" && ipc.handlers.lsp_hover) {
             return [await ipc.handlers.lsp_hover(args), null];
+          }
+          // A spec that stubs only `agent_entries` gets the same entries with their images inline.
+          if (!handler && cmd === "agent_conversation" && ipc.handlers.agent_entries) {
+            return { entries: await ipc.handlers.agent_entries(args), images: [] };
           }
           // Tauri plugin calls (windows, events) succeed quietly; app commands are what tests stub.
           if (!handler && cmd.startsWith("plugin:")) return null;

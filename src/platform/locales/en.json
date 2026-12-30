@@ -490,6 +490,7 @@
   "menu.build.rebuildProject": "Rebuild Project",
   "menu.build.buildArtifacts": "Build Artifacts",
   "menu.build.flutter": "Flutter",
+  "menu.build.android": "Android",
   "menu.build.xcode": "Xcode",
   "menu.build.cmake": "CMake",
   "menu.toolwindow.build": "Build",
@@ -629,5 +630,6 @@
   "menu.vcs.jjPull": "Pull…",
   "menu.vcs.jjFetch": "Fetch…",
   "menu.vcs.jjRebase": "Rebase…",
-  "menu.vcs.showJjHistory": "Show Jujutsu History"
+  "menu.vcs.showJjHistory": "Show Jujutsu History",
+  "menu.find.usagesSettings": "Find Usages Settings…"
 }

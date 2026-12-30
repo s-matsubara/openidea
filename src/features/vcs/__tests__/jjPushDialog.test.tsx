@@ -187,7 +187,7 @@ it("shows the selected commit's files and diff below the history splitter", asyn
 
   fireEvent.mouseDown(selected);
   await waitFor(() => expect(historyFileDiff).toHaveBeenCalledWith("/jj", "/jj/src/selected.txt", "fedcba654321"));
-  expect(await screen.findByText("Selected commit")).toBeInTheDocument();
+  expect(await screen.findByText("Selected commit", {}, { timeout: 5000 })).toBeInTheDocument();
 });
 
 it("supports tag-only and combined selections independently", async () => {

@@ -20,6 +20,8 @@ const historyFiles = vi.fn();
 const historyDiff = vi.fn();
 const historyLineStats = vi.fn();
 const openInput = vi.fn();
+const activeInput = vi.fn();
+const closeInput = vi.fn();
 const openFile = vi.fn();
 const gitLog = vi.fn();
 const rootsRequest = vi.fn();
@@ -40,7 +42,7 @@ vi.mock("@/platform/ipc", async (original) => {
 });
 vi.mock("@/workbench/contributions", async (original) => ({
   ...(await original<typeof import("@/workbench/contributions")>()),
-  editorService: () => ({ openInput, openFile }),
+  editorService: () => ({ openInput, openFile, activeInput, closeInput }),
 }));
 const root = (name: string, unavailableReason: string | null = null): VcsRoot => ({
   root: name,
@@ -85,6 +87,8 @@ beforeEach(() => {
   historyDiff.mockReset();
   historyLineStats.mockReset();
   openInput.mockReset();
+  activeInput.mockReset();
+  closeInput.mockReset();
   openFile.mockReset();
   useLogOptions.setState({ diffPreview: false, showLineStats: false, showGitHubChecks: false });
   useGitLogChecks.setState({ cell: null });
@@ -391,6 +395,31 @@ it("discards stale changed lists and file-open responses on commit/root/project/
     await act(async () => pending.resolve({ status: "ok", data: pair }));
     expect(openInput).not.toHaveBeenCalled();
   }
+});
+
+it.each([true, false])("follows only a jj history-owned preview without focus (owned %s)", async (owned) => {
+  useLogOptions.setState({ diffPreview: true });
+  history.mockResolvedValue(ok([commit("first"), commit("second"), commit("third")]));
+  historyFiles
+    .mockResolvedValueOnce({ status: "ok", data: [changed("old.ts")] })
+    .mockResolvedValueOnce({ status: "ok", data: [changed("next.ts")] })
+    .mockResolvedValueOnce({ status: "ok", data: [] });
+  historyDiff.mockResolvedValue({ status: "ok", data: pair });
+  openInput.mockImplementation((input) => activeInput.mockReturnValue(input));
+  render(<JjToolWindow />);
+  fireEvent.mouseDown(await screen.findByText("old.ts"));
+  await waitFor(() => expect(openInput).toHaveBeenCalledTimes(1));
+  if (!owned) activeInput.mockReturnValue({ ...openInput.mock.calls[0]![0] });
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+  await screen.findByText("next.ts");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 180)));
+  expect(openInput).toHaveBeenCalledTimes(owned ? 2 : 1);
+  if (owned) {
+    expect(historyDiff).toHaveBeenLastCalledWith("/one", "/one/next.ts", "second");
+    expect(openInput.mock.calls[1]![1]).toEqual({ preview: true, focus: false });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+    await waitFor(() => expect(closeInput).toHaveBeenCalledWith(openInput.mock.calls[1]![0].key));
+  } else expect(closeInput).not.toHaveBeenCalled();
 });
 
 it("previews selections with the existing option and cancels deferred previews on change", async () => {

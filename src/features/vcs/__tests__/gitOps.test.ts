@@ -32,7 +32,8 @@ vi.mock("@/platform/ipc", async (importOriginal) => {
   };
 });
 
-import { addToVcsTargets, prepareRollbackTargets, rollbackPlan } from "../changeOps";
+import { rollbackPlan, prepareRollbackTargets } from "../changeOps";
+import { addToVcsTargets } from "../changeTargets";
 import { commitRepos, planCommit, renamedFromPath } from "../changes";
 import { refsSignature } from "../logStore";
 import { newestFirst } from "../operations";

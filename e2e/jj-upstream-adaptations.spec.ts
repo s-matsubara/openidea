@@ -335,3 +335,50 @@ test("keeps jj history with Git disabled and uses its filter, refresh and expand
   await page.screenshot({ path: testInfo.outputPath("jj-expanded-message-git-disabled.png"), animations: "disabled" });
   expect((await ipcCalls(page, "vcs_log")).length).toBe(initialGitCalls);
 });
+
+test("moves a jj history preview to the selected change without taking focus", async ({ workbench: page }) => {
+  await stubJj(page);
+  await page.evaluate(
+    async ({ root, commit }) => {
+      const h = window.__ipc.handlers;
+      h.vcs_jj_history = () => ({
+        commits: [commit, "2".repeat(40)].map((id, i) => ({
+          id,
+          changeId: "change-" + i,
+          description: "Revision " + i,
+          parents: [],
+          localBookmarks: [],
+          remoteBookmarks: [],
+          tags: [],
+          author: "Writer",
+          email: "writer@example.com",
+          timeMs: "1700000000000",
+          workingCopy: !i,
+        })),
+        next: null,
+      });
+      h.vcs_jj_history_files = ({ commit: id }) => {
+        const relPath = id === commit ? "first.ts" : "second.ts";
+        return [{ path: root + "/" + relPath, relPath, staged: null, unstaged: "modified", renamedFrom: null }];
+      };
+      h.vcs_jj_history_file_diff = ({ commit: id }) => ({
+        before: "previous\n",
+        after: id === commit ? "firstVersion\n" : "nextVersion\n",
+        beforeLabel: "Parent",
+        afterLabel: id,
+      });
+      const options = "/src/features/vcs/logOptions.ts";
+      (await import(/* @vite-ignore */ options)).useLogOptions.setState({ diffPreview: true });
+      const layout = "/src/workbench/toolwindows/store.ts";
+      (await import(/* @vite-ignore */ layout)).showToolWindow("jujutsu", true);
+    },
+    { root: ROOT, commit: COMMIT },
+  );
+  const list = page.getByRole("listbox", { name: "Jujutsu history" });
+  await page.getByText("first.ts", { exact: true }).first().click();
+  await expect(page.locator(".cm-line").filter({ hasText: "firstVersion" }).first()).toBeVisible();
+  await list.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".cm-line").filter({ hasText: "nextVersion" }).first()).toBeVisible();
+  await expect(list).toBeFocused();
+});

@@ -197,6 +197,9 @@ fn parse_web_args(args: &[String], default_home: &Path) -> Result<ParsedWebArgs,
 
 fn main() {
     release_version::init();
+    if let Some(code) = ide_core::elevated::run_helper() {
+        std::process::exit(code);
+    }
     #[cfg(windows)]
     if let Some(code) = ide_run::run_interrupt_helper() {
         std::process::exit(code);
@@ -212,6 +215,8 @@ fn main() {
     let args: Vec<String> = raw_args.into_iter().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
         println!("openidea-server {} (protocol {})", ide_core::version::app_version(), rpc::PROTOCOL_VERSION);
+        // The build id line `openidea --cli --version` prints, so both report the same build.
+        println!("Build #{}", option_env!("OPENIDEA_BUILD").unwrap_or("dev"));
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {

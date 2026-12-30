@@ -490,6 +490,7 @@
   "menu.build.rebuildProject": "重新构建项目",
   "menu.build.buildArtifacts": "构建工件",
   "menu.build.flutter": "Flutter",
+  "menu.build.android": "Android",
   "menu.build.xcode": "Xcode",
   "menu.build.cmake": "CMake",
   "menu.toolwindow.build": "构建",
@@ -629,5 +630,6 @@
   "menu.vcs.jjPull": "拉取…",
   "menu.vcs.jjFetch": "获取…",
   "menu.vcs.jjRebase": "变基…",
-  "menu.vcs.showJjHistory": "显示 Jujutsu 历史"
+  "menu.vcs.showJjHistory": "显示 Jujutsu 历史",
+  "menu.find.usagesSettings": "查找用法设置…"
 }

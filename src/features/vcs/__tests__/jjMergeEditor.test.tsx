@@ -153,10 +153,10 @@ it("keeps the unsaved live buffer unchanged on open, then normally saves a parti
 
 it("keeps Git's explicit Apply and staging behavior", async () => {
   render(<MergeEditor input={mergeInput("/git/a.txt")} />);
-  await screen.findByText("1 change left, 1 conflict", {}, { timeout: 5000 });
+  await screen.findByText("No changes, 1 conflict", {}, { timeout: 5000 });
   fireEvent.focus(screen.getByRole("region", { name: "Result" }));
   await executeAction("merge.change", { indexes: [0], action: { type: "accept", side: "left", resolve: true } });
-  await screen.findByText("All changes processed");
+  await screen.findByText("All conflicts resolved");
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(stage).toHaveBeenCalledWith(["/git/a.txt"]));
   expect(write).toHaveBeenCalledWith("/git/a.txt", "left", { save: true, exact: true });

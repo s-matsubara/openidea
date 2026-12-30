@@ -35,7 +35,7 @@ import {
   isHtmlPath,
   isWebPagePath,
   isWebPath,
-  loadBrowsers,
+  ensureBrowsers,
   openInBrowser,
   requestPreviewOnMount,
   togglePreview,
@@ -113,7 +113,6 @@ function browserMenu(path: string): MenuItem {
 }
 
 export function activate(): () => void {
-  void loadBrowsers();
   const disposers = [
     watchBrowserRegistrations(),
     activateSettingsPages(),
@@ -211,9 +210,14 @@ export function activate(): () => void {
     }),
     registerMenuGroup({
       id: "web.openIn",
-      menus: ["openIn"],
-      items: (_menu, { paths, dirs }) =>
-        paths.length === 1 && !dirs?.[0] && isWebPath(paths[0]!) ? [browserMenu(paths[0]!)] : [],
+      // The parent menus prepare the Browser submenu from the same context.
+      menus: ["editor", "editorTab", "projectView", "openIn"],
+      prepare: async (_menu, { paths, dirs }) => {
+        const path = paths.length === 1 && !dirs?.[0] ? paths[0]! : null;
+        if (path && isWebPath(path)) await ensureBrowsers();
+      },
+      items: (menu, { paths, dirs }) =>
+        menu === "openIn" && paths.length === 1 && !dirs?.[0] && isWebPath(paths[0]!) ? [browserMenu(paths[0]!)] : [],
     }),
   ];
   return () => {
