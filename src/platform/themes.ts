@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ThemeBackgroundImage, ThemeGlass } from "@/bindings";
+import type { TextAttributesOverride } from "./editorSettings";
 
 /** Stable built-in ids shared by settings, quick switch and editor schemes. */
 export const BUILTIN_THEMES = [
@@ -141,6 +142,8 @@ export interface ContributedScheme {
   origin?: string;
   /** The theme's tokens; resolution and rendering keep only the scheme's ones. */
   tokens: Record<string, string>;
+  /** Validated language-specific overrides from the accompanying editor scheme. */
+  attributes?: Record<string, TextAttributesOverride>;
 }
 
 export const pluginSchemeRef = (pluginId: string, themeId: string): PluginSchemeRef =>

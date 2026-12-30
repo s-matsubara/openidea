@@ -14,6 +14,8 @@ import {
   BUILTIN_THEMES,
   contributedScheme,
   isBuiltinTheme,
+  parsePluginThemeRef,
+  pluginSchemeRef,
   schemeGroups,
   themeKind,
   useContributedSchemes,
@@ -757,6 +759,8 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
   })),
 ];
 
+const ATTRIBUTE_BY_ID = new Map(ATTRIBUTES.map((attr) => [attr.id, attr]));
+
 const SCOPED_LANGUAGES = new Set([
   ...Object.values(SCHEME_LANGUAGE_SCOPES),
   ...ATTRIBUTES.flatMap((attr) => (attr.language ? [attr.language] : [])),
@@ -1299,10 +1303,10 @@ function builtInDefaults(
 
 function withCustom(
   defaults: LanguageAttributes | undefined,
-  custom: CustomColorSchemes[string] | undefined,
+  attributes: LanguageAttributes | undefined,
 ): LanguageAttributes | undefined {
-  if (!custom) return defaults;
-  return defaults ? { ...defaults, ...custom.attributes } : custom.attributes;
+  if (!attributes) return defaults;
+  return defaults ? { ...defaults, ...attributes } : attributes;
 }
 
 /**
@@ -1314,8 +1318,12 @@ export function fileLanguageAttributes(
   id: string,
   customs: CustomColorSchemes = {},
   useThemePalette = false,
+  followed?: LanguageAttributes,
 ): LanguageAttributes | undefined {
-  return withCustom(builtInDefaults(LANGUAGE_DEFAULTS, id, customs, useThemePalette), customs[id]);
+  return withCustom(
+    builtInDefaults(LANGUAGE_DEFAULTS, id, customs, useThemePalette),
+    customs[id]?.attributes ?? contributedScheme(id)?.attributes ?? followed,
+  );
 }
 
 /**
@@ -1329,7 +1337,10 @@ export function schemeLanguageAttributes(
 ): LanguageAttributes | undefined {
   const defaults = builtInDefaults(LANGUAGE_DEFAULTS, id, customs, useThemePalette);
   const sql = builtInDefaults(EMBEDDED_SQL_DEFAULTS, id, customs, useThemePalette);
-  return withCustom(defaults || sql ? { ...defaults, ...sql } : undefined, customs[id]);
+  return withCustom(
+    defaults || sql ? { ...defaults, ...sql } : undefined,
+    customs[id]?.attributes ?? contributedScheme(id)?.attributes,
+  );
 }
 
 /** Rider's SQL colours are its look of SQL injected into a C# string: the fragment, not SQL files or consoles. */
@@ -1441,6 +1452,44 @@ export function overrideDeclarations(
 export const isHexColor = (value: unknown): value is string =>
   typeof value === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value);
 
+/** Both imported schemes and plugin schemes use the same attribute definitions and value checks. */
+function validatedAttributes(raw: unknown, plugin?: string): LanguageAttributes {
+  const attributes: LanguageAttributes = {};
+  const warn = (detail: string) => {
+    if (plugin) console.warn("[color scheme]", plugin, detail);
+  };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    if (raw !== undefined) warn("expected an attributes object");
+    return attributes;
+  }
+  const saved = normalizeJsonColors(raw as LanguageAttributes);
+  for (const [id, value] of Object.entries(saved)) {
+    const attr = ATTRIBUTE_BY_ID.get(id);
+    if (!attr || (plugin && !attr.language)) {
+      warn(`${id}: unknown language attribute`);
+      continue;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      warn(`${id}: expected an object`);
+      continue;
+    }
+    const safe: TextAttributesOverride = {};
+    for (const key of ["foreground", "background", "effectColor", "errorStripeColor"] as const)
+      if (isHexColor(value[key])) safe[key] = value[key];
+    for (const key of ["bold", "italic"] as const) if (typeof value[key] === "boolean") safe[key] = value[key];
+    if (typeof value.effect === "string" && Object.hasOwn(EFFECT_CSS, value.effect)) safe.effect = value.effect;
+    if (plugin)
+      for (const key of Object.keys(value))
+        if (!Object.hasOwn(safe, key)) warn(`${id}.${key}: invalid or unsupported value`);
+    if (!plugin || Object.keys(safe).length) attributes[id] = safe;
+  }
+  return attributes;
+}
+
+export function themeSchemeAttributes(raw: unknown, plugin = "theme"): LanguageAttributes {
+  return validatedAttributes(raw, plugin);
+}
+
 /** Validate persisted imports too: settings files are user editable. */
 export function customSchemes(raw: unknown): CustomColorSchemes {
   const out: CustomColorSchemes = {};
@@ -1449,20 +1498,7 @@ export function customSchemes(raw: unknown): CustomColorSchemes {
     if (!/^custom-[\w-]+$/.test(id) || !value || typeof value !== "object") continue;
     const v = value as Record<string, unknown>;
     if (typeof v.name !== "string" || !v.name.trim() || (v.parent !== "light" && v.parent !== "dark")) continue;
-    const attributes: Record<string, TextAttributesOverride> = {};
-    if (v.attributes && typeof v.attributes === "object") {
-      const saved = normalizeJsonColors(v.attributes as Record<string, TextAttributesOverride>);
-      for (const attr of ATTRIBUTES) {
-        const a = saved[attr.id];
-        if (!a || typeof a !== "object") continue;
-        const safe: TextAttributesOverride = {};
-        for (const key of ["foreground", "background", "effectColor", "errorStripeColor"] as const)
-          if (isHexColor(a[key])) safe[key] = a[key];
-        for (const key of ["bold", "italic"] as const) if (typeof a[key] === "boolean") safe[key] = a[key];
-        if (a.effect && Object.hasOwn(EFFECT_CSS, a.effect)) safe.effect = a.effect;
-        attributes[attr.id] = safe;
-      }
-    }
+    const attributes = validatedAttributes(v.attributes);
     out[id] = { name: v.name, parent: v.parent, attributes };
   }
   return out;
@@ -1585,11 +1621,12 @@ export function resolvedAttribute(
   redGreen = false,
   themeTokens?: Record<string, string>,
   baseOverrides?: Record<string, TextAttributesOverride>,
+  followed?: LanguageAttributes,
 ): TextAttributesOverride {
-  const attr = ATTRIBUTES.find((a) => a.id === attrId);
+  const attr = ATTRIBUTE_BY_ID.get(attrId);
   if (!attr) return {};
   const custom = customSchemes(customs)[id];
-  const own = custom?.attributes[attr.id];
+  const own = (custom?.attributes ?? contributedScheme(id)?.attributes ?? followed)?.[attr.id];
   // A language's attribute inherits the user's Language Defaults overrides (`lineComment`, …).
   const inherited = attr.language
     ? baseOverrides
@@ -1606,7 +1643,7 @@ export function resolvedAttribute(
       }
     }
     const scoped = overrideDeclarations(
-      fileLanguageAttributes(id, customSchemes(customs), redGreen || !!themeTokens),
+      fileLanguageAttributes(id, customSchemes(customs), redGreen || !!themeTokens, followed),
       attr.language,
     );
     for (const [key, value] of scoped) vars.set(key, value);
@@ -1719,13 +1756,15 @@ export function schemeCss(
   let css = body.length ? `:root {\n${body.join("\n")}\n}\n` : "";
   // A plugin theme keeps its own editor colours in every language, unless a scheme was chosen over it.
   const useThemePalette = !!el?.hasAttribute("data-red-green") || (!!el?.dataset.pluginTheme && !pluginTheme);
+  // Resolve the active plugin only for Theme default. Explicit schemes own their language rules.
+  const active =
+    id !== setting && el?.dataset.pluginTheme ? parsePluginThemeRef(`plugin:${el.dataset.pluginTheme}`) : null;
+  const palette = contributedScheme(active ? pluginSchemeRef(active.pluginId, active.themeId) : id);
+  const attributes = valid[id]?.attributes ?? palette?.attributes;
   const builtIn = builtInDefaults(LANGUAGE_DEFAULTS, id, valid, useThemePalette);
   const builtInSql = builtInDefaults(EMBEDDED_SQL_DEFAULTS, id, valid, useThemePalette);
   for (const language of SCOPED_LANGUAGES) {
-    const own = [
-      ...overrideDeclarations(valid[id]?.attributes, language),
-      ...overrideDeclarations(overrides?.[id], language),
-    ];
+    const own = [...overrideDeclarations(attributes, language), ...overrideDeclarations(overrides?.[id], language)];
     // Built-in defaults first, so the imported scheme's and the user's values replace them.
     const scoped = [...overrideDeclarations(builtIn, language), ...own];
     if (language === "Python" && scoped.length) {
@@ -1753,7 +1792,7 @@ export function schemeCss(
   // existing syntax/semantic styling, including static, mutable and deprecated modifiers.
   for (const role of Object.keys(RUST_COLORS)) {
     const key = `rust.${role}`;
-    const imported = valid[id]?.attributes[key];
+    const imported = attributes?.[key];
     const override = overrides?.[id]?.[key];
     if (!imported && !override) continue;
     const attr = { ...imported, ...override };

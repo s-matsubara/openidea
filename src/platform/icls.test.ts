@@ -12,6 +12,7 @@ import {
 } from "./colorScheme";
 import { deleteScheme, exportIcls, importScheme, parseIcls, SchemeParseError } from "./icls";
 import { DARCULA_ATTRIBUTES } from "./iclsDarcula";
+import { addContributedScheme, pluginSchemeRef } from "./themes";
 import { validateSettings } from "@/features/settings/model/schema";
 import { colorSchemeItems } from "@/workbench/quickSwitch";
 import { useProject } from "./project";
@@ -24,6 +25,32 @@ const fixture = (name: string, ext = "icls") =>
 beforeAll(() => _setSchemeSource(readFileSync("src/styles/tokens.css", "utf8")));
 
 describe(".icls schemes", () => {
+  it("resolves imported and contributed language attributes identically", () => {
+    const { scheme } = parseIcls(
+      `<scheme name="Demo" parent_scheme="Darcula"><attributes><option name="org.rust.MACRO"><value><option name="FOREGROUND" value="123456"/><option name="FONT_TYPE" value="2"/></value></option></attributes></scheme>`,
+    );
+    const id = pluginSchemeRef("test", "night");
+    const off = addContributedScheme({
+      id,
+      kind: "dark",
+      label: "Night",
+      tokens: {},
+      attributes: { "rust.macro": { foreground: "#123456", italic: true, bold: false } },
+    });
+    try {
+      const custom = { "custom-demo": scheme };
+      const expected = resolvedAttribute("custom-demo", "rust.macro", custom);
+      expect(expected).toMatchObject({ foreground: "#123456", italic: true });
+      expect(resolvedAttribute(id, "rust.macro")).toEqual(expected);
+      for (const key of [id, "custom-demo"]) {
+        const css = schemeCss(key, { [key]: { "rust.macro": { foreground: "#abcdef" } } }, null, custom);
+        expect(css).toContain("--syn-rust-macro: #abcdef");
+        expect(css).toContain("--syn-rust-macro-italic: italic");
+      }
+    } finally {
+      off();
+    }
+  });
   it("round trips Rust macro and generic styles in the Rust scope", () => {
     const { scheme } = parseIcls(`<scheme name="Iceberg Rust" parent_scheme="Darcula"><attributes>
       <option name="DEFAULT_METADATA"><value><option name="FOREGROUND" value="8e7eba"/></value></option>

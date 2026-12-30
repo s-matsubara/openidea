@@ -19665,6 +19665,8 @@ export type ThemeDef = {
 	name: string,
 	kind: ThemeKind,
 	tokens: { [key in string]: string },
+	/**  Scheme-only payload validated against the editor's language attribute registry. */
+	attributes?: unknown,
 	/**  Appearance › Glass while the theme is selected and the user keeps the theme's glass. */
 	glass?: ThemeGlass | null,
 	/**  An image of the package shown while the theme is selected and the user has none of their own. */

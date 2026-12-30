@@ -138,6 +138,34 @@ token. By convention it holds the *syntax*, *editor* and *ANSI palette* groups
 of the reference, the parts IntelliJ keeps in an `.icls` file. The split only
 organises the files: a theme can also put everything in its theme file.
 
+### Language-specific editor colours
+
+An editor scheme can also include an optional `attributes` object. Put it in
+the file referenced by `editor-scheme`. The UI theme file ignores this field.
+Use the language attribute IDs from `ATTRIBUTES` in `src/platform/colorScheme.ts`,
+the same IDs used by the editor after importing IntelliJ colour schemes.
+
+```json
+{
+  "tokens": {},
+  "attributes": {
+    "rust.variable": { "foreground": "#c15c77", "italic": true },
+    "go.localVariable": { "foreground": "#45b4d4" }
+  }
+}
+```
+
+Keep `tokens` even if empty. Each attribute supports the options available
+for that item in the editor. Colours (`foreground`, `background`, `effectColor`,
+`errorStripeColor`) use #RGB or #RRGGBB. Use booleans for `bold` and `italic`.
+The `effect` values are `underline`, `boldUnderline`, `boldDotted`, `wave`,
+`strikeout` and `none`. Unknown IDs and invalid fields produce a console warning.
+The remaining valid fields still apply.
+
+*Theme default* follows the active theme. Selecting a specific editor scheme
+replaces the theme's language attributes. User overrides take precedence for
+each property, so changing the foreground keeps a scheme's italic style.
+
 ### How a theme is applied
 
 The selected theme is injected as one stylesheet on `:root` that outranks the

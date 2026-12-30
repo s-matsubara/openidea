@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ATTRIBUTES,
+  themeSchemeAttributes,
   CLEAR_COLOR,
   customSchemes,
   SCHEMES,
@@ -29,6 +30,80 @@ import { installColorScheme } from "@/editor/core/colorSchemeRuntime";
 import { languageDefaultsCss } from "@/test/colorScheme";
 
 describe("color schemes", () => {
+  it("accepts every registered language attribute without a second list", () => {
+    const attrs = Object.fromEntries(
+      ATTRIBUTES.filter((a) => a.language).map((a) => [a.id, { foreground: "#123456" }]),
+    );
+    expect(themeSchemeAttributes(attrs)).toEqual(attrs);
+  });
+  it("reports only bad fields and unknown attribute IDs", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = themeSchemeAttributes({ "rust.variable": { foreground: "#abc", bold: "yes" }, other: {} });
+      expect(result).toEqual({ "rust.variable": { foreground: "#abc" } });
+      expect(warn.mock.calls.flat().join(" ")).toMatch(/rust.variable.*bold/);
+      expect(warn.mock.calls.flat().join(" ")).toContain("other");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  it("filters malformed and unsafe input before rendering", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(themeSchemeAttributes([])).toEqual({});
+      expect(
+        themeSchemeAttributes({
+          "rust.variable": { foreground: "red; color: blue", effect: ["wave"] },
+          "go.localVariable": 123,
+        }),
+      ).toEqual({});
+      expect(warn).toHaveBeenCalled();
+      const count = warn.mock.calls.length;
+      schemeCss("theme-default", undefined);
+      expect(warn).toHaveBeenCalledTimes(count);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  describe("language attributes of a contributed scheme", () => {
+    const id = pluginSchemeRef("test", "night");
+    const attrs = { "rust.variable": { foreground: "#123456", italic: true } };
+    const register = () => addContributedScheme({ id, kind: "dark", label: "Night", tokens: {}, attributes: attrs });
+    const root = document.createElement("div");
+    root.dataset.theme = "dark";
+    root.dataset.pluginTheme = "test/night";
+    it("follows the theme in the editor and preview", () => {
+      const off = register();
+      try {
+        expect(schemeCss("theme-default", undefined, root)).toContain("--syn-rust-variable: #123456");
+        expect(resolvedAttribute("dark", "rust.variable", {}, false, {}, undefined, attrs)).toMatchObject(
+          attrs["rust.variable"],
+        );
+      } finally {
+        off();
+      }
+    });
+    it("replaces the theme's language colours with an explicit scheme", () => {
+      const off = register();
+      try {
+        expect(schemeCss(id, undefined, root)).toContain("--syn-rust-variable: #123456");
+        expect(schemeCss("dark", undefined, root)).not.toContain("#123456");
+      } finally {
+        off();
+      }
+    });
+    it("overrides individual properties and restores them on reset", () => {
+      const off = register();
+      try {
+        const css = schemeCss(id, { [id]: { "rust.variable": { foreground: "#abcdef" } } }, root);
+        expect(css).toContain("--syn-rust-variable: #abcdef");
+        expect(css).toContain("--syn-rust-variable-italic: italic");
+        expect(schemeCss(id, undefined, root)).toContain("--syn-rust-variable: #123456");
+      } finally {
+        off();
+      }
+    });
+  });
   beforeAll(() => _setSchemeSource(readFileSync("src/styles/tokens.css", "utf8")));
   it("reads resolved scheme tokens from tokens.css", () => {
     expect(schemeTokens("light").get("--syn-keyword")).toBe("#0033b3");
