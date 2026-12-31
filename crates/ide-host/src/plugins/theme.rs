@@ -35,6 +35,10 @@ pub struct ThemeDef {
     pub name: String,
     pub kind: ThemeKind,
     pub tokens: BTreeMap<String, String>,
+    /// Scheme-only payload validated against the editor's language attribute registry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = specta_typescript::Unknown)]
+    pub attributes: Option<serde_json::Value>,
     /// Appearance › Glass while the theme is selected and the user keeps the theme's glass.
     #[serde(default)]
     pub glass: Option<ThemeGlass>,
@@ -137,16 +141,20 @@ impl ThemeGlass {
     }
 }
 
-/// `{"name"?, "tokens": {...}}`: an editor colour scheme merged over a theme.
+/// An editor colour scheme merged over a theme. The frontend owns attribute IDs and types.
 #[derive(Deserialize)]
 struct EditorScheme {
     tokens: BTreeMap<String, String>,
+    attributes: Option<serde_json::Value>,
 }
 
 impl ThemeDef {
     pub fn parse(src: &str) -> Result<Self, String> {
-        let theme: Self =
+        let mut theme: Self =
             serde_json::from_str(&strip_json_comments(src)).map_err(|e| format!("invalid theme JSON: {e}"))?;
+        // Deserializing the prepared UI contribution must keep attributes, but a UI file
+        // cannot declare them directly.
+        theme.attributes = None;
         theme.validate()?;
         Ok(theme)
     }
@@ -156,6 +164,7 @@ impl ThemeDef {
         let scheme: EditorScheme =
             serde_json::from_str(&strip_json_comments(src)).map_err(|e| format!("invalid editor scheme JSON: {e}"))?;
         self.tokens.extend(scheme.tokens);
+        self.attributes = scheme.attributes;
         self.validate()
     }
 
@@ -321,6 +330,7 @@ mod tests {
                 name: "T".into(),
                 kind: ThemeKind::Light,
                 tokens: [(k.into(), v.into())].into(),
+                attributes: None,
                 glass: None,
                 background_image: None,
             }
@@ -390,6 +400,26 @@ mod tests {
         assert_eq!(t.name, "C // not a comment");
         assert_eq!(t.tokens["--font-ui"], "\"a/*b\", sans-serif");
         assert!(ThemeDef::parse("{\n  // x\n  \"id\": 1\n}").unwrap_err().contains("line 3"));
+    }
+
+    #[test]
+    fn carries_editor_attributes_through_the_theme_payload() {
+        let mut t = ThemeDef::parse(r#"{"id":"t","name":"T","kind":"dark","tokens":{}}"#).unwrap();
+        t.merge_editor_scheme(r##"{"tokens":{"--caret":"#abc"},"attributes":{"rust.variable":{"italic":true}}}"##)
+            .unwrap();
+        let payload = serde_json::to_value(&t).unwrap();
+        assert_eq!(payload["attributes"]["rust.variable"]["italic"], true);
+        assert_eq!(t.tokens["--caret"], "#abc");
+        assert_eq!(serde_json::from_value::<ThemeDef>(payload).unwrap(), t);
+    }
+
+    #[test]
+    fn ignores_ui_attributes_and_preserves_legacy_schemes() {
+        let mut t =
+            ThemeDef::parse(r#"{"id":"t","name":"T","kind":"dark","tokens":{},"attributes":{"x":{}}}"#).unwrap();
+        assert!(serde_json::to_value(&t).unwrap().get("attributes").is_none());
+        t.merge_editor_scheme(r#"{"tokens":{}}"#).unwrap();
+        assert!(serde_json::to_value(t).unwrap().get("attributes").is_none());
     }
 
     #[test]

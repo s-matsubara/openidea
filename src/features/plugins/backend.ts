@@ -563,6 +563,10 @@ const SAMPLE_THEMES: ActiveTheme["theme"][] = [
     id: "harbor-night",
     name: "Harbor Night",
     kind: "dark",
+    attributes: {
+      "rust.variable": { foreground: "#c15c77", italic: true },
+      "go.localVariable": { foreground: "#45b4d4" },
+    },
     tokens: {
       "--bg-app": "#14171c",
       "--bg-island": "#14171c",

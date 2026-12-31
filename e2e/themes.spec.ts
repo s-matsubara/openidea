@@ -227,3 +227,41 @@ test("a theme plugin's editor colours are selectable under any UI theme", async 
     page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--syn-keyword").trim());
   await expect.poll(keyword).toBe("#e0a46e");
 });
+
+for (const follow of [true, false]) {
+  test(`plugin language attributes under ${follow ? "Theme default" : "an explicit scheme"}`, async ({
+    workbench: page,
+  }) => {
+    const editor = await openFromTree(page, "build.gradle.kts");
+    const dialog = await settings(page);
+    await choose(page, follow ? "Theme" : "Editor color scheme", "Harbor Night");
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", follow ? "dark" : "light");
+    if (!follow) await expect(page.locator("html")).not.toHaveAttribute("data-plugin-theme");
+    // Exercise the editor's language-scoped CSS without requiring two live language servers.
+    await editor.evaluate((el) => {
+      for (const lang of ["Rust", "Go", "Java"]) {
+        const block = document.createElement("div");
+        block.className = "cm-editor";
+        block.dataset.language = lang;
+        block.dataset.testid = "theme-" + lang;
+        const span = document.createElement("span");
+        span.className = lang === "Go" ? "cm-sem-go-local-variable" : "cm-sem-rust-variable";
+        span.textContent = "sample";
+        block.append(span);
+        el.append(block);
+      }
+    });
+    const sample = (lang: string) => page.getByTestId("theme-" + lang).locator("span");
+    await expect(sample("Rust")).toHaveCSS("color", "rgb(193, 92, 119)");
+    await expect(sample("Rust")).toHaveCSS("font-style", "italic");
+    await expect(sample("Go")).toHaveCSS("color", "rgb(69, 180, 212)");
+    await expect(sample("Java")).not.toHaveCSS("color", "rgb(193, 92, 119)");
+    const again = await settings(page);
+    await choose(page, "Editor color scheme", follow ? "Islands Dark" : "Theme default");
+    await again.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(sample("Rust")).not.toHaveCSS("color", "rgb(193, 92, 119)");
+    await expect(sample("Go")).not.toHaveCSS("color", "rgb(69, 180, 212)");
+  });
+}
